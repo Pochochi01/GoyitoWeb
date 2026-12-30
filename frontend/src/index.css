@@ -18,3 +18,13 @@
       @apply w-full rounded-full border border-gray-300 dark:border-gray-500 dark:bg-gray-800 px-2 py-1 mb-4;
     }
   }
+/* ─── Hero slider (react-slick) ───────────────────────────────
+   Slides de igual altura (la del más alto) → sin saltos al cambiar.
+   Dots dentro del flujo, debajo del contenido: nunca lo tapan. */
+.hero-slider .slick-track { display: flex; }
+.hero-slider .slick-slide { height: auto; }
+.hero-slider .slick-slide > div { height: 100%; }
+.hero-slider .slick-slide > div > div { height: 100%; display: flex !important; align-items: center; }
+.hero-slider--dots .slick-slider { padding-bottom: 2.25rem; }
+.hero-slider .slick-dots { bottom: 0; }
+.hero-slider .slick-dots li button { width: 24px; height: 24px; }

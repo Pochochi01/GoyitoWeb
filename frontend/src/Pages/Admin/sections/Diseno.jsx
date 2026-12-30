@@ -10,6 +10,7 @@
  *  5. Blogs         — 3 artículos destacados
  */
 import React, { useState, useEffect, useRef } from 'react'
+import HeroSlide, { normalizeSlides } from '../../../Components/Hero/HeroSlide.jsx'
 import { FiUpload, FiSave, FiPlus, FiTrash2, FiChevronLeft,
          FiChevronRight, FiRefreshCw, FiImage, FiAlertCircle,
          FiPhone, FiMessageSquare, FiExternalLink, FiCheck } from 'react-icons/fi'
@@ -134,14 +135,14 @@ const MAX_SLIDES = 5
 function HeroEditor() {
   const { design, updateHero } = useDesign()
   const { saved, error: saveError, trigger }     = useSaveBtn()
-  const [slides, setSlides]    = useState(() => design.hero.slides)
+  const [slides, setSlides]    = useState(() => normalizeSlides(design?.hero?.slides))
   const [preview, setPreview]  = useState(0)
   const timerRef               = useRef()
 
   // Auto-avance del preview
   useEffect(() => {
     timerRef.current = setInterval(() => {
-      setPreview(i => (i + 1) % slides.length)
+      setPreview(i => (i + 1) % Math.max(slides.length, 1))
     }, 3000)
     return () => clearInterval(timerRef.current)
   }, [slides.length])
@@ -167,38 +168,35 @@ function HeroEditor() {
 
   const handleSave = () => trigger(() => updateHero({ slides }))
 
-  const current = slides[preview] || slides[0]
+  // Misma normalización que el Hero público (textos vacíos, ids, etc.)
+  const previewSlides = normalizeSlides(slides)
 
   return (
     <SectionCard title="🖼️ Hero — Slider principal"
       tip={`Máx. ${MAX_SLIDES} slides. Las imágenes se guardan como base64 en el navegador (máx. ${MAX_IMG_MB} MB c/u).`}>
 
-      {/* Mini preview */}
-      <div className="relative rounded-2xl overflow-hidden bg-gradient-to-r from-gray-200 to-gray-100 dark:from-gray-700 dark:to-gray-800 h-28 mb-5 flex items-center justify-center">
-        <div className="text-center px-4">
-          <p className="text-xs text-gray-400">{current.subtitle}</p>
-          <p className="text-lg font-bold text-gray-700 dark:text-white">{current.title}</p>
-          <p className="text-sm text-gray-400 uppercase opacity-50">{current.bg}</p>
-        </div>
-        {current.imageUrl && (
-          <img src={current.imageUrl} alt="" className="absolute right-4 h-24 object-contain drop-shadow-md"/>
-        )}
-        {/* Controles */}
-        <button onClick={() => setPreview(i => (i - 1 + slides.length) % slides.length)}
-          className="absolute left-2 p-1 bg-white/80 dark:bg-gray-800/80 rounded-full shadow text-gray-600 hover:text-primary">
-          <FiChevronLeft size={16}/>
-        </button>
-        <button onClick={() => setPreview(i => (i + 1) % slides.length)}
-          className="absolute right-2 p-1 bg-white/80 dark:bg-gray-800/80 rounded-full shadow text-gray-600 hover:text-primary">
-          <FiChevronRight size={16}/>
-        </button>
-        {/* Dots */}
-        <div className="absolute bottom-2 flex gap-1.5">
-          {slides.map((_, i) => (
-            <button key={i} onClick={() => setPreview(i)}
-              className={`w-2 h-2 rounded-full transition-all ${i === preview ? 'bg-primary w-4' : 'bg-gray-400'}`}/>
-          ))}
-        </div>
+      {/* Vista previa: mismo componente y reglas que el Hero público.
+          Es responsive por contenedor, así que a este ancho se ve igual
+          que el Hero en una pantalla de ese ancho. */}
+      <div className="relative rounded-2xl overflow-hidden hero-bg-color mb-5 px-10 sm:px-12 pt-6 pb-10">
+        <HeroSlide key={previewSlides[preview]?.id ?? preview} slide={previewSlides[preview] || previewSlides[0]}
+          index={preview} priority interactive={false} ctaTabbable={false}/>
+        {slides.length > 1 && (<>
+          <button type="button" aria-label="Slide anterior" onClick={() => setPreview(i => (i - 1 + slides.length) % slides.length)}
+            className="absolute left-2 top-1/2 -translate-y-1/2 p-2 bg-white/80 dark:bg-gray-800/80 rounded-full shadow text-gray-600 dark:text-gray-200 hover:text-primary">
+            <FiChevronLeft size={16}/>
+          </button>
+          <button type="button" aria-label="Slide siguiente" onClick={() => setPreview(i => (i + 1) % slides.length)}
+            className="absolute right-2 top-1/2 -translate-y-1/2 p-2 bg-white/80 dark:bg-gray-800/80 rounded-full shadow text-gray-600 dark:text-gray-200 hover:text-primary">
+            <FiChevronRight size={16}/>
+          </button>
+          <div className="absolute bottom-3 inset-x-0 flex justify-center gap-1.5">
+            {slides.map((_, i) => (
+              <button type="button" key={i} aria-label={`Ver slide ${i + 1}`} onClick={() => setPreview(i)}
+                className={`h-2 rounded-full transition-all ${i === preview ? 'bg-primary w-4' : 'bg-gray-400 w-2'}`}/>
+            ))}
+          </div>
+        </>)}
       </div>
 
       {/* Lista de slides */}
@@ -236,7 +234,7 @@ function HeroEditor() {
               {/* Textos */}
               <div className="sm:col-span-3 grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <div>
-                  <label className="block text-xs font-semibold text-gray-500 dark:text-gray-400 mb-1">Título (h1)</label>
+                  <label className="block text-xs font-semibold text-gray-500 dark:text-gray-400 mb-1">Título</label>
                   <input value={slide.title} onChange={e => update(idx, 'title', e.target.value)} className={inputCls} placeholder="Ej: Auriculares"/>
                 </div>
                 <div>
@@ -308,7 +306,7 @@ function CategoryEditor() {
             <input value={cat.header.tag} onChange={e => updateHeader('tag', e.target.value)} className={inputCls}/>
           </div>
           <div>
-            <label className="block text-xs font-semibold text-gray-500 dark:text-gray-400 mb-1">Título (h1)</label>
+            <label className="block text-xs font-semibold text-gray-500 dark:text-gray-400 mb-1">Título</label>
             <input value={cat.header.title} onChange={e => updateHeader('title', e.target.value)} className={inputCls}/>
           </div>
           <div>
