@@ -7,7 +7,7 @@ const BASE = (() => {
   try { return new URL(_apiUrl).origin } catch { return 'http://localhost:5001' }
 })()
 
-const toUrl = (ruta) => ruta ? `${BASE}/${ruta}` : null
+export const toUrl = (ruta) => ruta ? `${BASE}/${ruta}` : null
 
 // Adapta producto backend → estructura esperada por el frontend
 export const adaptProduct = (p) => {

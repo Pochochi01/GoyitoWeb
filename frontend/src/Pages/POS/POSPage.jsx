@@ -1,39 +1,71 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react'
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   FiSearch, FiPlus, FiMinus, FiTrash2, FiUser, FiLogOut,
   FiBarChart2, FiShoppingCart, FiX, FiPercent, FiHome,
+  FiChevronUp, FiAlertCircle, FiRefreshCw, FiMapPin,
 } from 'react-icons/fi'
 import { useAuth }  from '../../context/AuthContext.jsx'
 import posService   from '../../api/services/posService'
+import { toUrl }    from '../../api/services/productService'
 import POSReceipt   from './POSReceipt.jsx'
 import DarkMode     from '../../Components/NavBar/DarkMode.jsx'
+import ProductImage from '../../Components/Shared/ProductImage.jsx'
+import logo         from '../../assets/logo/logo.png'
 
 const METODOS = ['Efectivo', 'Tarjeta Cred', 'Débito', 'Transferencia', 'MercadoPago']
 
-const IMG_BASE = import.meta.env.VITE_API_URL?.replace('/api', '') || 'http://localhost:4000'
-
 // ─── Helpers ─────────────────────────────────────────────────
+// (cálculos sin cambios respecto de la versión anterior)
 const calcItemTotal = (i) => +(i.precio_unit * i.cantidad).toFixed(2)
 const calcSubtotal  = (cart) => cart.reduce((s, i) => s + calcItemTotal(i), 0)
+const finalPriceOf  = (p) => p.discount > 0
+  ? +(p.price * (1 - p.discount / 100)).toFixed(2)
+  : +p.price
+const money = (n) => `$${Number(n).toLocaleString()}`
+
+// Táctil: sin destello gris, sin retardo de doble-tap, sin seleccionar texto
+// al mantener presionado. El hover solo aplica con mouse (sin "hover pegado").
+const TAP = 'touch-manipulation select-none [-webkit-tap-highlight-color:transparent]'
+const FOCUS = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 dark:focus-visible:ring-offset-gray-900'
+// 16px en móvil: iOS no hace zoom al enfocar
+const INPUT = 'w-full rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-base sm:text-sm text-gray-800 dark:text-white placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary transition-shadow'
+
+// ─── Logo ─────────────────────────────────────────────────────
+// Logo oficial (assets/logo/logo.png): globo azul sobre círculo blanco, se
+// lee igual en fondo claro u oscuro. Proporción ~1:1 respetada.
+function Brand({ size = 'h-9 w-9' }) {
+  return (
+    <img src={logo} alt="ZolImportados" width={1054} height={1006}
+      className={`${size} shrink-0 rounded-full bg-white object-contain ring-1 ring-black/5 dark:ring-white/10`}/>
+  )
+}
 
 // ─── Selector de sucursal ─────────────────────────────────────
 function BranchSelector({ branches, onSelect }) {
   return (
-    <div className="min-h-screen bg-gray-900 flex items-center justify-center p-4">
-      <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl p-8 w-full max-w-sm">
-        <h2 className="text-xl font-bold text-gray-800 dark:text-white mb-2 text-center">
-          Seleccionar sucursal
-        </h2>
-        <p className="text-sm text-gray-400 text-center mb-6">
-          Elegí tu punto de venta para comenzar
-        </p>
-        <div className="flex flex-col gap-3">
+    <div className="min-h-[100dvh] bg-gray-100 dark:bg-gray-950 flex items-center justify-center p-4">
+      <div className="bg-white dark:bg-gray-900 rounded-3xl shadow-xl ring-1 ring-black/5 dark:ring-white/10 p-6 sm:p-8 w-full max-w-sm">
+        <div className="flex flex-col items-center text-center">
+          <Brand size="h-16 w-16"/>
+          <h1 className="mt-4 text-xl font-bold text-gray-900 dark:text-white">Seleccionar sucursal</h1>
+          <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">Elegí tu punto de venta para comenzar</p>
+        </div>
+        <div className="mt-6 flex flex-col gap-2.5">
+          {branches.length === 0 && (
+            <div className="flex flex-col gap-2.5" aria-hidden="true">
+              {[0, 1].map(i => <div key={i} className="h-16 rounded-2xl bg-gray-100 dark:bg-gray-800 animate-pulse"/>)}
+            </div>
+          )}
           {branches.map(b => (
-            <button key={b.id} onClick={() => onSelect(b)}
-              className="w-full py-3 px-4 rounded-xl border-2 border-gray-200 dark:border-gray-600 hover:border-primary hover:bg-primary/5 text-left transition-all">
-              <p className="font-bold text-gray-800 dark:text-white">{b.nombre}</p>
-              {b.direccion && <p className="text-xs text-gray-400">{b.direccion}</p>}
+            <button key={b.id} type="button" onClick={() => onSelect(b)}
+              className={`${TAP} ${FOCUS} w-full min-h-[56px] py-3 px-4 rounded-2xl border border-gray-200 dark:border-gray-700 text-left flex items-start gap-3
+                transition-colors [@media(hover:hover)]:hover:border-primary [@media(hover:hover)]:hover:bg-primary/5 active:bg-primary/10`}>
+              <FiMapPin className="mt-0.5 shrink-0 text-primary" size={16}/>
+              <span className="min-w-0">
+                <span className="block font-semibold text-gray-900 dark:text-white">{b.nombre}</span>
+                {b.direccion && <span className="block text-xs text-gray-500 dark:text-gray-400 truncate">{b.direccion}</span>}
+              </span>
             </button>
           ))}
         </div>
@@ -43,69 +75,97 @@ function BranchSelector({ branches, onSelect }) {
 }
 
 // ─── Tarjeta de producto ─────────────────────────────────────
-function ProductCard({ product, onAdd }) {
-  const finalPrice = product.discount > 0
-    ? +(product.price * (1 - product.discount / 100)).toFixed(2)
-    : +product.price
-
+function ProductCard({ product, qtyInCart, onAdd, eager }) {
+  const finalPrice = finalPriceOf(product)
+  const lowStock = product.stock !== undefined && product.stock <= 5
   return (
-    <button onClick={() => onAdd(product)}
-      className="bg-white dark:bg-gray-800 rounded-xl border border-gray-100 dark:border-gray-700 p-3
-                 flex flex-col gap-1.5 hover:border-primary hover:shadow-md transition-all duration-200
-                 text-left active:scale-95">
-      {product.image ? (
-        <picture>
-          <source srcSet={`${IMG_BASE}/${product.image}`} type="image/webp"/>
-          <img src={`${IMG_BASE}/${product.image}`} alt={product.title}
-            className="w-full h-20 object-contain rounded-lg bg-gray-50 dark:bg-gray-700"/>
-        </picture>
-      ) : (
-        <div className="w-full h-20 bg-gray-100 dark:bg-gray-700 rounded-lg flex items-center justify-center text-2xl">🛍️</div>
-      )}
-      <p className="text-xs font-semibold text-gray-800 dark:text-white leading-tight line-clamp-2">{product.title}</p>
-      <div className="flex items-center justify-between mt-auto">
-        <span className="text-sm font-bold text-primary">${finalPrice}</span>
+    <button type="button" onClick={() => onAdd(product)}
+      aria-label={`Agregar ${product.title}, ${money(finalPrice)}${qtyInCart ? `, ${qtyInCart} en el ticket` : ''}`}
+      className={`${TAP} ${FOCUS} group relative flex flex-col text-left rounded-2xl overflow-hidden bg-white dark:bg-gray-800/80
+        ring-1 ring-gray-200/80 dark:ring-white/10 shadow-sm transition-[box-shadow,transform] duration-150 ease-out
+        [@media(hover:hover)]:hover:shadow-md [@media(hover:hover)]:hover:ring-primary/40 active:scale-[0.97]
+        ${qtyInCart ? 'ring-2 !ring-primary' : ''}`}>
+      <ProductImage src={toUrl(product.image)} alt="" variant="tile" ratio="aspect-[4/3]" eager={eager}>
         {product.discount > 0 && (
-          <span className="text-[10px] bg-orange-100 text-orange-600 px-1.5 py-0.5 rounded-full font-bold">
+          <span className="absolute left-2 top-2 rounded-full bg-orange-500 px-2 py-0.5 text-[11px] font-bold text-white shadow-sm">
             -{product.discount}%
           </span>
         )}
+        {qtyInCart > 0 && (
+          <span className="absolute right-2 top-2 grid min-w-[26px] h-[26px] place-items-center rounded-full bg-primary px-1.5 text-xs font-bold text-white shadow">
+            {qtyInCart}
+          </span>
+        )}
+      </ProductImage>
+      <div className="flex flex-1 flex-col gap-1 p-3">
+        <p className="text-[13px] font-semibold leading-snug text-gray-800 dark:text-gray-100 line-clamp-2 min-h-[2.6em] [overflow-wrap:anywhere]">
+          {product.title}
+        </p>
+        <div className="mt-auto flex items-end justify-between gap-2 pt-1">
+          <div className="min-w-0">
+            {product.discount > 0 && (
+              <p className="text-[11px] leading-none text-gray-400 line-through">{money(product.price)}</p>
+            )}
+            <p className="text-base font-bold leading-tight text-gray-900 dark:text-white tabular-nums truncate">{money(finalPrice)}</p>
+          </div>
+          <span aria-hidden="true"
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-primary/10 text-primary transition-colors
+              [@media(hover:hover)]:group-hover:bg-primary [@media(hover:hover)]:group-hover:text-white">
+            <FiPlus size={18}/>
+          </span>
+        </div>
+        {product.stock !== undefined && (
+          <p className={`text-[11px] font-medium ${lowStock ? 'text-orange-600 dark:text-orange-400' : 'text-gray-400'}`}>
+            {lowStock ? `Últimas ${product.stock} u.` : `Stock: ${product.stock}`}
+          </p>
+        )}
       </div>
-      {product.stock !== undefined && product.stock <= 5 && (
-        <span className="text-[10px] text-orange-500 font-semibold">Stock: {product.stock}</span>
-      )}
     </button>
+  )
+}
+
+function ProductSkeleton() {
+  return (
+    <div aria-hidden="true" className="rounded-2xl overflow-hidden bg-white dark:bg-gray-800/80 ring-1 ring-gray-200/80 dark:ring-white/10">
+      <div className="aspect-[4/3] bg-gray-100 dark:bg-gray-700/60 animate-pulse"/>
+      <div className="p-3 space-y-2">
+        <div className="h-3 w-4/5 rounded bg-gray-100 dark:bg-gray-700/60 animate-pulse"/>
+        <div className="h-3 w-1/2 rounded bg-gray-100 dark:bg-gray-700/60 animate-pulse"/>
+        <div className="h-5 w-1/3 rounded bg-gray-100 dark:bg-gray-700/60 animate-pulse"/>
+      </div>
+    </div>
   )
 }
 
 // ─── Item del carrito ─────────────────────────────────────────
 function CartItem({ item, onQty, onRemove }) {
+  const qtyBtn = `${TAP} ${FOCUS} grid h-9 w-9 place-items-center rounded-lg bg-gray-100 dark:bg-gray-700/70 text-gray-700 dark:text-gray-200 transition-colors [@media(hover:hover)]:hover:bg-primary/10 [@media(hover:hover)]:hover:text-primary active:bg-primary/20`
   return (
-    <div className="flex items-start gap-2 py-2 border-b border-gray-100 dark:border-gray-700 last:border-0">
+    <li className="flex items-center gap-3 py-3 border-b border-gray-100 dark:border-gray-700/70 last:border-0">
       <div className="flex-1 min-w-0">
-        <p className="text-xs font-semibold text-gray-800 dark:text-white leading-tight line-clamp-2">
+        <p className="text-sm font-semibold leading-snug text-gray-800 dark:text-white line-clamp-2 [overflow-wrap:anywhere]">
           {item.nombre_producto}
         </p>
-        <p className="text-xs text-gray-400">${item.precio_unit} c/u</p>
+        <p className="text-xs text-gray-500 dark:text-gray-400 tabular-nums">{money(item.precio_unit)} c/u</p>
       </div>
-      <div className="flex items-center gap-1 flex-shrink-0">
-        <button onClick={() => onQty(item.producto_id, item.cantidad - 1)}
-          className="w-6 h-6 rounded-lg bg-gray-100 dark:bg-gray-700 flex items-center justify-center hover:bg-primary/10 hover:text-primary transition-colors">
-          <FiMinus size={10}/>
+      <div className="flex items-center gap-1 shrink-0" role="group" aria-label={`Cantidad de ${item.nombre_producto}`}>
+        <button type="button" onClick={() => onQty(item.producto_id, item.cantidad - 1)} className={qtyBtn}
+          aria-label={item.cantidad === 1 ? `Quitar ${item.nombre_producto}` : 'Restar uno'}>
+          <FiMinus size={14}/>
         </button>
-        <span className="text-sm font-bold w-5 text-center text-gray-800 dark:text-white">{item.cantidad}</span>
-        <button onClick={() => onQty(item.producto_id, item.cantidad + 1)}
-          className="w-6 h-6 rounded-lg bg-gray-100 dark:bg-gray-700 flex items-center justify-center hover:bg-primary/10 hover:text-primary transition-colors">
-          <FiPlus size={10}/>
-        </button>
-      </div>
-      <div className="text-right flex-shrink-0 flex flex-col items-end gap-1">
-        <span className="text-xs font-bold text-gray-800 dark:text-white">${calcItemTotal(item).toLocaleString()}</span>
-        <button onClick={() => onRemove(item.producto_id)} className="text-red-400 hover:text-red-600">
-          <FiTrash2 size={11}/>
+        <span className="w-8 text-center text-sm font-bold tabular-nums text-gray-900 dark:text-white" aria-live="polite">{item.cantidad}</span>
+        <button type="button" onClick={() => onQty(item.producto_id, item.cantidad + 1)} className={qtyBtn} aria-label="Sumar uno">
+          <FiPlus size={14}/>
         </button>
       </div>
-    </div>
+      <div className="w-20 shrink-0 flex flex-col items-end gap-1">
+        <span className="text-sm font-bold tabular-nums text-gray-900 dark:text-white">{money(calcItemTotal(item))}</span>
+        <button type="button" onClick={() => onRemove(item.producto_id)} aria-label={`Eliminar ${item.nombre_producto}`}
+          className={`${TAP} ${FOCUS} -mr-1.5 p-1.5 rounded-lg text-gray-400 transition-colors [@media(hover:hover)]:hover:text-red-500 active:text-red-600`}>
+          <FiTrash2 size={14}/>
+        </button>
+      </div>
+    </li>
   )
 }
 
@@ -133,31 +193,37 @@ function CustomerSearch({ value, onSelect, onClear }) {
   }, [])
 
   if (value) return (
-    <div className="flex items-center justify-between bg-blue-50 dark:bg-blue-900/20 rounded-xl px-3 py-2">
-      <div className="flex items-center gap-2">
-        <FiUser size={13} className="text-blue-500"/>
-        <span className="text-xs font-semibold text-blue-700 dark:text-blue-300">{value.nombre}</span>
+    <div className="flex items-center justify-between gap-2 rounded-xl bg-blue-50 dark:bg-blue-500/10 px-3 min-h-[44px]">
+      <div className="flex items-center gap-2 min-w-0">
+        <FiUser size={15} className="shrink-0 text-blue-500"/>
+        <span className="truncate text-sm font-semibold text-blue-700 dark:text-blue-300">{value.nombre}</span>
       </div>
-      <button onClick={onClear} className="text-gray-400 hover:text-gray-600"><FiX size={14}/></button>
+      <button type="button" onClick={onClear} aria-label="Quitar cliente"
+        className={`${TAP} ${FOCUS} -mr-1 p-2 rounded-lg text-blue-400 [@media(hover:hover)]:hover:text-blue-700`}>
+        <FiX size={16}/>
+      </button>
     </div>
   )
 
   return (
     <div ref={ref} className="relative">
-      <div className="relative">
-        <FiUser size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"/>
+      <label className="relative block">
+        <span className="sr-only">Buscar cliente</span>
+        <FiUser size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"/>
         <input value={query} onChange={e => { setQuery(e.target.value); setOpen(true) }}
           onFocus={() => setOpen(true)}
-          placeholder="Buscar cliente (opcional)…"
-          className="w-full pl-8 pr-3 py-2 text-xs rounded-xl border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary/40"/>
-      </div>
+          placeholder="Cliente (opcional)"
+          data-pending-ignore
+          className={`${INPUT} pl-9 pr-3 min-h-[44px]`}/>
+      </label>
       {open && results.length > 0 && (
-        <div className="absolute top-full mt-1 w-full bg-white dark:bg-gray-800 rounded-xl shadow-lg border border-gray-100 dark:border-gray-700 z-20 max-h-40 overflow-y-auto">
+        <div className="absolute bottom-full mb-1 lg:bottom-auto lg:top-full lg:mt-1 lg:mb-0 w-full z-30 max-h-48 overflow-y-auto
+          rounded-xl bg-white dark:bg-gray-800 shadow-xl ring-1 ring-black/5 dark:ring-white/10">
           {results.map(c => (
-            <button key={c.id} onClick={() => { onSelect(c); setQuery(''); setOpen(false) }}
-              className="w-full text-left px-3 py-2 text-xs hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors">
-              <p className="font-semibold text-gray-800 dark:text-white">{c.nombre}</p>
-              <p className="text-gray-400">{c.email}</p>
+            <button key={c.id} type="button" onClick={() => { onSelect(c); setQuery(''); setOpen(false) }}
+              className={`${TAP} w-full text-left px-3 py-2.5 transition-colors [@media(hover:hover)]:hover:bg-gray-50 dark:[@media(hover:hover)]:hover:bg-gray-700 active:bg-gray-100`}>
+              <p className="text-sm font-semibold text-gray-800 dark:text-white truncate">{c.nombre}</p>
+              {c.email && <p className="text-xs text-gray-500 dark:text-gray-400 truncate">{c.email}</p>}
             </button>
           ))}
         </div>
@@ -183,6 +249,7 @@ export default function POSPage() {
   const [catFilter, setCatFilter] = useState('Todos')
   const [categories,setCategories]= useState(['Todos'])
   const [loadingP,  setLoadingP]  = useState(false)
+  const [loadError, setLoadError] = useState(false)
 
   // Carrito
   const [cart,      setCart]      = useState([])
@@ -194,6 +261,10 @@ export default function POSPage() {
   const [selling,   setSelling]   = useState(false)
   const [receipt,   setReceipt]   = useState(null)
   const [error,     setError]     = useState('')
+
+  // Ticket en móvil/tablet (hoja inferior)
+  const [sheetOpen, setSheetOpen] = useState(false)
+  const searchRef = useRef(null)
 
   // Clock
   const [clock, setClock] = useState(new Date())
@@ -212,22 +283,35 @@ export default function POSPage() {
     localStorage.setItem('pos_branch', JSON.stringify(b))
   }
 
-  // Cargar productos
+  // Cargar productos (descarta respuestas de búsquedas anteriores)
+  const reqId = useRef(0)
   const loadProducts = useCallback(async (q = '') => {
+    const id = ++reqId.current
     setLoadingP(true)
     try {
       const data = await posService.searchProducts(q)
+      if (id !== reqId.current) return
       setProducts(data)
+      setLoadError(false)
       const cats = ['Todos', ...new Set(data.map(p => p.category).filter(Boolean))]
       setCategories(cats)
-    } catch { /* silencioso */ }
-    finally { setLoadingP(false) }
+      return data
+    } catch {
+      if (id === reqId.current) setLoadError(true)
+    } finally {
+      if (id === reqId.current) setLoadingP(false)
+    }
   }, [])
 
   useEffect(() => {
     const t = setTimeout(() => loadProducts(query), query ? 300 : 0)
     return () => clearTimeout(t)
   }, [query, loadProducts])
+
+  // Si la categoría elegida ya no existe en los resultados, volver a "Todos"
+  useEffect(() => {
+    if (!categories.includes(catFilter)) setCatFilter('Todos')
+  }, [categories, catFilter])
 
   // Filtro por categoría
   const visibleProducts = catFilter === 'Todos'
@@ -236,9 +320,7 @@ export default function POSPage() {
 
   // ── Carrito actions ─────────────────────────────────────────
   const addToCart = (product) => {
-    const finalPrice = product.discount > 0
-      ? +(product.price * (1 - product.discount / 100)).toFixed(2)
-      : +product.price
+    const finalPrice = finalPriceOf(product)
 
     setCart(prev => {
       const existing = prev.find(i => i.producto_id === product.id)
@@ -264,6 +346,22 @@ export default function POSPage() {
   const removeFromCart = (id) => setCart(prev => prev.filter(i => i.producto_id !== id))
   const clearCart      = () => { setCart([]); setCustomer(null); setDescuento(0); setMetodo('Efectivo') }
 
+  const qtyById = useMemo(() => Object.fromEntries(cart.map(i => [i.producto_id, i.cantidad])), [cart])
+  const units   = cart.reduce((s, i) => s + i.cantidad, 0)
+
+  // Lector de código de barras / Enter: si hay coincidencia exacta de código
+  // (o un único resultado) se agrega directo y se limpia para el próximo.
+  const onSearchEnter = async (e) => {
+    if (e.key !== 'Enter') return
+    e.preventDefault()
+    const q = query.trim()
+    if (!q) return
+    const data = (await loadProducts(q)) || []
+    const exact = data.find(p => p.barcode && String(p.barcode) === q)
+    const pick = exact || (data.length === 1 ? data[0] : null)
+    if (pick) { addToCart(pick); setQuery('') }
+  }
+
   // ── Totales ─────────────────────────────────────────────────
   const subtotal = calcSubtotal(cart)
   const descVal  = +(subtotal * descuento / 100).toFixed(2)
@@ -283,6 +381,7 @@ export default function POSPage() {
         sucursal_id: branch?.id || null,
       })
       setReceipt(sale)
+      setSheetOpen(false)
     } catch (e) {
       setError(e.response?.data?.message || 'Error al registrar la venta')
     } finally {
@@ -292,194 +391,262 @@ export default function POSPage() {
 
   const handleLogout = () => { logout(); navigate('/login') }
 
+  // Hoja del ticket: Escape cierra y se bloquea el scroll de fondo
+  useEffect(() => {
+    if (!sheetOpen) return
+    const onKey = (e) => { if (e.key === 'Escape') setSheetOpen(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [sheetOpen])
+
   // ── Branch selector ─────────────────────────────────────────
   if (!branch) return <BranchSelector branches={branches} onSelect={selectBranch}/>
 
-  return (
-    <div className="flex flex-col h-screen bg-gray-100 dark:bg-gray-900 overflow-hidden">
+  const iconBtn = `${TAP} ${FOCUS} grid h-10 w-10 place-items-center rounded-xl text-gray-300 transition-colors [@media(hover:hover)]:hover:text-white [@media(hover:hover)]:hover:bg-white/10 active:bg-white/15`
 
-      {/* ── Top bar ── */}
-      <header className="bg-gray-900 text-white px-4 py-2.5 flex items-center gap-3 flex-shrink-0">
-        <span className="text-primary font-bold tracking-widest text-sm uppercase hidden sm:block">
-          Goyito's
-        </span>
-        <span className="text-gray-400 text-xs hidden sm:block">|</span>
-        <span className="text-gray-300 text-xs font-semibold">{branch.nombre}</span>
-        <span className="ml-auto text-gray-400 text-xs hidden sm:block">
-          {clock.toLocaleTimeString()} · {clock.toLocaleDateString()}
-        </span>
-        <span className="text-gray-400 text-xs ml-auto sm:ml-2">{user?.name}</span>
-        <div className="flex items-center gap-2 ml-2">
-          <DarkMode />
-          <Link to="/pos/reports"
-            className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition-colors"
-            title="Reportes del día">
-            <FiBarChart2 size={16}/>
-          </Link>
-          <Link to="/"
-            className="p-1.5 rounded-lg text-gray-400 hover:text-white hover:bg-white/10 transition-colors"
-            title="Ir al sitio">
-            <FiHome size={16}/>
-          </Link>
-          <button onClick={handleLogout}
-            className="p-1.5 rounded-lg text-gray-400 hover:text-red-400 hover:bg-red-500/10 transition-colors"
-            title="Cerrar sesión">
-            <FiLogOut size={16}/>
+  // Panel del ticket (mismo contenido en el lateral de escritorio y en la hoja móvil)
+  const ticket = (
+    <>
+      <div className="px-4 py-3 border-b border-gray-100 dark:border-gray-700/70 flex items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 font-bold text-gray-900 dark:text-white">
+          <FiShoppingCart size={18} className="text-primary"/>
+          Ticket
+          <span className="rounded-full bg-gray-100 dark:bg-gray-700 px-2 py-0.5 text-xs font-semibold text-gray-600 dark:text-gray-300 tabular-nums">
+            {cart.length} ítem{cart.length !== 1 ? 's' : ''}
+          </span>
+        </h2>
+        <div className="flex items-center gap-1">
+          {cart.length > 0 && (
+            <button type="button" onClick={clearCart}
+              className={`${TAP} ${FOCUS} px-3 min-h-[36px] rounded-lg text-sm font-medium text-gray-500 transition-colors [@media(hover:hover)]:hover:text-red-500 [@media(hover:hover)]:hover:bg-red-50 dark:[@media(hover:hover)]:hover:bg-red-500/10`}>
+              Vaciar
+            </button>
+          )}
+          <button type="button" onClick={() => setSheetOpen(false)} aria-label="Cerrar ticket"
+            className={`${TAP} ${FOCUS} lg:hidden grid h-9 w-9 place-items-center rounded-lg text-gray-400 [@media(hover:hover)]:hover:text-gray-700`}>
+            <FiX size={18}/>
           </button>
         </div>
+      </div>
+
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4">
+        {cart.length === 0 ? (
+          <div className="flex h-full min-h-[160px] flex-col items-center justify-center gap-2 text-center text-gray-400 dark:text-gray-500">
+            <FiShoppingCart size={30} className="opacity-40"/>
+            <p className="text-sm">Tocá un producto para agregarlo</p>
+          </div>
+        ) : (
+          <ul>
+            {cart.map(item => (
+              <CartItem key={item.producto_id} item={item} onQty={updateQty} onRemove={removeFromCart}/>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <div className="border-t border-gray-100 dark:border-gray-700/70 p-4 flex flex-col gap-3 bg-white dark:bg-gray-900 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <CustomerSearch value={customer} onSelect={setCustomer} onClear={() => setCustomer(null)}/>
+
+        <label className="flex items-center gap-2">
+          <span className="flex items-center gap-1.5 text-sm text-gray-500 dark:text-gray-400 shrink-0">
+            <FiPercent size={14}/> Descuento
+          </span>
+          <input type="number" inputMode="decimal" min={0} max={100} value={descuento}
+            onChange={e => setDescuento(Math.min(100, Math.max(0, +e.target.value)))}
+            onFocus={e => e.target.select()}
+            data-pending-ignore
+            aria-label="Descuento en porcentaje"
+            className={`${INPUT} px-3 min-h-[44px] text-right tabular-nums`}/>
+        </label>
+
+        <div className="rounded-xl bg-gray-50 dark:bg-gray-800 px-4 py-3 text-sm space-y-1.5">
+          <div className="flex justify-between text-gray-500 dark:text-gray-400">
+            <span>Subtotal</span><span className="tabular-nums">{money(subtotal)}</span>
+          </div>
+          {descuento > 0 && (
+            <div className="flex justify-between text-orange-600 dark:text-orange-400">
+              <span>Descuento {descuento}%</span><span className="tabular-nums">-{money(descVal)}</span>
+            </div>
+          )}
+          <div className="flex items-baseline justify-between pt-1.5 border-t border-gray-200 dark:border-gray-700">
+            <span className="font-semibold text-gray-700 dark:text-gray-200">Total</span>
+            <span className="text-2xl font-bold tabular-nums text-gray-900 dark:text-white">{money(total)}</span>
+          </div>
+        </div>
+
+        <fieldset>
+          <legend className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Método de pago</legend>
+          <div className="grid grid-cols-3 gap-1.5">
+            {METODOS.map(m => (
+              <button key={m} type="button" onClick={() => setMetodo(m)} aria-pressed={metodo === m}
+                className={`${TAP} ${FOCUS} min-h-[40px] px-1 rounded-lg text-xs font-semibold leading-tight transition-colors
+                  ${metodo === m
+                    ? 'bg-gray-900 text-white dark:bg-white dark:text-gray-900'
+                    : 'bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 [@media(hover:hover)]:hover:bg-gray-200 dark:[@media(hover:hover)]:hover:bg-gray-700'}`}>
+                {m}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+
+        {error && (
+          <p role="alert" className="flex items-start gap-2 text-sm text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-500/10 rounded-xl px-3 py-2">
+            <FiAlertCircle size={16} className="mt-0.5 shrink-0"/>{error}
+          </p>
+        )}
+
+        <button type="button" onClick={handleCobrar} disabled={selling || cart.length === 0}
+          className={`${TAP} ${FOCUS} w-full min-h-[56px] rounded-2xl bg-primary text-white text-lg font-bold flex items-center justify-center gap-2
+            shadow-lg shadow-primary/25 transition-[background-color,transform] [@media(hover:hover)]:hover:bg-red-600 active:scale-[0.98]
+            disabled:bg-gray-300 dark:disabled:bg-gray-700 disabled:shadow-none disabled:active:scale-100 disabled:cursor-not-allowed`}>
+          {selling
+            ? <><span className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin"/> Registrando…</>
+            : <>Cobrar <span className="tabular-nums">{money(total)}</span></>}
+        </button>
+      </div>
+    </>
+  )
+
+  return (
+    <div className="flex flex-col h-[100dvh] bg-gray-100 dark:bg-gray-950 overflow-hidden">
+
+      {/* ── Barra superior ── */}
+      <header className="flex-shrink-0 bg-gray-900 text-white pl-3 pr-2 sm:px-4 h-14 flex items-center gap-3 pt-[env(safe-area-inset-top)] box-content">
+        <Brand/>
+        <div className="min-w-0 leading-tight">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-gray-400">Punto de venta</p>
+          <p className="truncate text-sm font-semibold text-white">{branch.nombre}</p>
+        </div>
+        <div className="ml-auto hidden md:flex flex-col items-end leading-tight text-xs text-gray-400 tabular-nums">
+          <span className="text-gray-200 font-semibold">{clock.toLocaleTimeString()}</span>
+          <span>{clock.toLocaleDateString()}</span>
+        </div>
+        {user?.name && (
+          <span className="hidden sm:flex items-center gap-1.5 max-w-[12rem] rounded-full bg-white/10 px-3 py-1 text-xs text-gray-200 ml-auto md:ml-2">
+            <FiUser size={12}/><span className="truncate">{user.name}</span>
+          </span>
+        )}
+        <nav className="flex items-center gap-0.5 ml-auto sm:ml-1" aria-label="Acciones">
+          <span className="grid h-10 w-10 place-items-center"><DarkMode/></span>
+          <Link to="/pos/reports" className={iconBtn} title="Reportes del día" aria-label="Reportes del día"><FiBarChart2 size={18}/></Link>
+          <Link to="/" className={iconBtn} title="Ir al sitio" aria-label="Ir al sitio"><FiHome size={18}/></Link>
+          <button type="button" onClick={handleLogout} title="Cerrar sesión" aria-label="Cerrar sesión"
+            className={`${iconBtn} [@media(hover:hover)]:hover:!text-red-400 [@media(hover:hover)]:hover:!bg-red-500/10`}>
+            <FiLogOut size={18}/>
+          </button>
+        </nav>
       </header>
 
-      {/* ── Main layout ── */}
-      <div className="flex flex-1 overflow-hidden">
+      {/* ── Layout principal ── */}
+      <div className="flex flex-1 min-h-0">
 
-        {/* ── Panel izquierdo: productos ── */}
-        <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-          {/* Buscador + filtros */}
-          <div className="p-3 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 flex flex-col gap-2">
-            <div className="relative">
-              <FiSearch size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"/>
-              <input value={query} onChange={e => setQuery(e.target.value)}
-                placeholder="Buscar por nombre o escanear código de barras…"
-                className="w-full pl-9 pr-4 py-2 text-sm rounded-xl border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary/40"/>
-            </div>
-            <div className="flex gap-1.5 overflow-x-auto pb-0.5">
-              {categories.map(c => (
-                <button key={c} onClick={() => setCatFilter(c)}
-                  className={`px-3 py-1 rounded-full text-xs font-semibold flex-shrink-0 transition-all
-                    ${catFilter===c?'bg-primary text-white':'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-primary/10 hover:text-primary'}`}>
-                  {c}
+        {/* ── Productos ── */}
+        <main className="flex-1 flex flex-col min-w-0 min-h-0">
+          <div className="p-3 sm:p-4 bg-white/80 dark:bg-gray-900/80 backdrop-blur border-b border-gray-200 dark:border-gray-800 flex flex-col gap-3">
+            <label className="relative block">
+              <span className="sr-only">Buscar producto o escanear código</span>
+              <FiSearch size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400"/>
+              <input ref={searchRef} value={query} onChange={e => setQuery(e.target.value)} onKeyDown={onSearchEnter}
+                type="search" enterKeyHint="search" autoComplete="off" data-pending-ignore
+                placeholder="Buscar producto o escanear código…"
+                className={`${INPUT} pl-11 pr-11 min-h-[48px]`}/>
+              {query && (
+                <button type="button" onClick={() => { setQuery(''); searchRef.current?.focus() }} aria-label="Limpiar búsqueda"
+                  className={`${TAP} ${FOCUS} absolute right-1.5 top-1/2 -translate-y-1/2 grid h-9 w-9 place-items-center rounded-lg text-gray-400 [@media(hover:hover)]:hover:text-gray-700 dark:[@media(hover:hover)]:hover:text-gray-200`}>
+                  <FiX size={16}/>
                 </button>
-              ))}
-            </div>
+              )}
+            </label>
+            {categories.length > 1 && (
+              <div className="-mx-3 sm:-mx-4 px-3 sm:px-4 flex gap-2 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="group" aria-label="Categorías">
+                {categories.map(c => (
+                  <button key={c} type="button" onClick={() => setCatFilter(c)} aria-pressed={catFilter === c}
+                    className={`${TAP} ${FOCUS} shrink-0 min-h-[36px] px-4 rounded-full text-sm font-semibold transition-colors whitespace-nowrap
+                      ${catFilter === c
+                        ? 'bg-gray-900 text-white dark:bg-white dark:text-gray-900'
+                        : 'bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 [@media(hover:hover)]:hover:bg-gray-200 dark:[@media(hover:hover)]:hover:bg-gray-700'}`}>
+                    {c}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
-          {/* Grid de productos */}
-          <div className="flex-1 overflow-y-auto p-3">
-            {loadingP ? (
-              <div className="flex justify-center py-16">
-                <span className="w-7 h-7 border-4 border-primary/30 border-t-primary rounded-full animate-spin"/>
+          {/* Grilla: columnas automáticas según el ancho disponible (no por breakpoint) */}
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 pb-28 lg:pb-4" aria-busy={loadingP}>
+            {loadError && !loadingP ? (
+              <div role="alert" className="mx-auto mt-10 max-w-sm flex flex-col items-center gap-3 text-center">
+                <FiAlertCircle size={32} className="text-red-400"/>
+                <p className="font-semibold text-gray-800 dark:text-gray-100">No se pudieron cargar los productos</p>
+                <p className="text-sm text-gray-500 dark:text-gray-400">Revisá la conexión e intentá de nuevo.</p>
+                <button type="button" onClick={() => loadProducts(query)}
+                  className={`${TAP} ${FOCUS} mt-1 inline-flex items-center gap-2 min-h-[44px] px-5 rounded-full bg-gray-900 dark:bg-white text-white dark:text-gray-900 text-sm font-semibold`}>
+                  <FiRefreshCw size={15}/> Reintentar
+                </button>
+              </div>
+            ) : loadingP && products.length === 0 ? (
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(136px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-3">
+                {Array.from({ length: 10 }).map((_, i) => <ProductSkeleton key={i}/>)}
               </div>
             ) : visibleProducts.length === 0 && products.length === 0 && !query ? (
-              <div className="flex flex-col items-center justify-center h-48 text-gray-400 gap-3">
-                <FiSearch size={32} className="opacity-20"/>
-                <p className="text-sm text-center">No hay productos habilitados.</p>
-                <p className="text-xs text-gray-400 text-center">
-                  Los productos se habilitan automáticamente cuando tienen stock mayor a 0.<br/>
+              <div className="mx-auto mt-10 max-w-sm flex flex-col items-center gap-3 text-center text-gray-500 dark:text-gray-400">
+                <FiSearch size={32} className="opacity-30"/>
+                <p className="font-semibold text-gray-800 dark:text-gray-100">No hay productos habilitados</p>
+                <p className="text-sm">
+                  Los productos se habilitan automáticamente cuando tienen stock mayor a 0.
                   Verificá el stock desde el panel Admin → Productos → Listados.
                 </p>
               </div>
             ) : visibleProducts.length > 0 ? (
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5">
-                {visibleProducts.map(p => (
-                  <ProductCard key={p.id} product={p} onAdd={addToCart}/>
+              <div className={`grid grid-cols-[repeat(auto-fill,minmax(136px,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(168px,1fr))] gap-3 transition-opacity ${loadingP ? 'opacity-60' : ''}`}>
+                {visibleProducts.map((p, i) => (
+                  <ProductCard key={p.id} product={p} qtyInCart={qtyById[p.id] || 0} onAdd={addToCart} eager={i < 8}/>
                 ))}
               </div>
             ) : (
-              <div className="flex flex-col items-center justify-center h-48 text-gray-400">
-                <FiSearch size={32} className="mb-2 opacity-30"/>
+              <div className="mx-auto mt-10 flex flex-col items-center gap-2 text-center text-gray-500 dark:text-gray-400">
+                <FiSearch size={32} className="opacity-30"/>
                 <p className="text-sm">Sin productos{query ? ` para "${query}"` : ''}</p>
               </div>
             )}
           </div>
-        </div>
+        </main>
 
-        {/* ── Panel derecho: carrito ── */}
-        <div className="w-80 flex-shrink-0 bg-white dark:bg-gray-800 border-l border-gray-200 dark:border-gray-700 flex flex-col overflow-hidden">
-
-          {/* Header carrito */}
-          <div className="px-4 py-3 border-b border-gray-100 dark:border-gray-700 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <FiShoppingCart size={16} className="text-primary"/>
-              <span className="font-bold text-sm text-gray-800 dark:text-white">
-                Ticket ({cart.length} ítem{cart.length !== 1 ? 's' : ''})
-              </span>
-            </div>
-            {cart.length > 0 && (
-              <button onClick={clearCart} className="text-xs text-gray-400 hover:text-red-400 transition-colors">
-                Vaciar
-              </button>
-            )}
-          </div>
-
-          {/* Items */}
-          <div className="flex-1 overflow-y-auto px-4 py-2">
-            {cart.length === 0 ? (
-              <div className="flex flex-col items-center justify-center h-32 text-gray-300 dark:text-gray-600">
-                <FiShoppingCart size={28} className="mb-2"/>
-                <p className="text-xs">Seleccioná productos</p>
-              </div>
-            ) : (
-              cart.map(item => (
-                <CartItem key={item.producto_id} item={item} onQty={updateQty} onRemove={removeFromCart}/>
-              ))
-            )}
-          </div>
-
-          {/* Panel de pago */}
-          <div className="border-t border-gray-100 dark:border-gray-700 p-4 flex flex-col gap-3">
-
-            {/* Cliente */}
-            <CustomerSearch
-              value={customer}
-              onSelect={setCustomer}
-              onClear={() => setCustomer(null)}
-            />
-
-            {/* Descuento */}
-            <div className="flex items-center gap-2">
-              <FiPercent size={13} className="text-gray-400 flex-shrink-0"/>
-              <input type="number" min={0} max={100} value={descuento}
-                onChange={e => setDescuento(Math.min(100, Math.max(0, +e.target.value)))}
-                placeholder="Descuento %"
-                className="flex-1 px-3 py-1.5 text-xs rounded-xl border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-primary/40"/>
-            </div>
-
-            {/* Totales */}
-            <div className="bg-gray-50 dark:bg-gray-700/50 rounded-xl px-3 py-2.5 text-xs space-y-1">
-              <div className="flex justify-between text-gray-500">
-                <span>Subtotal</span><span>${subtotal.toLocaleString()}</span>
-              </div>
-              {descuento > 0 && (
-                <div className="flex justify-between text-orange-500">
-                  <span>Descuento {descuento}%</span><span>-${descVal.toLocaleString()}</span>
-                </div>
-              )}
-              <div className="flex justify-between font-bold text-base text-gray-800 dark:text-white pt-1 border-t border-gray-200 dark:border-gray-600">
-                <span>TOTAL</span><span className="text-primary">${total.toLocaleString()}</span>
-              </div>
-            </div>
-
-            {/* Método de pago */}
-            <div>
-              <p className="text-[10px] font-semibold text-gray-400 uppercase tracking-wide mb-1.5">Método de pago</p>
-              <div className="grid grid-cols-3 gap-1">
-                {METODOS.map(m => (
-                  <button key={m} onClick={() => setMetodo(m)}
-                    className={`py-1.5 rounded-lg text-[10px] font-semibold transition-all
-                      ${metodo===m
-                        ? 'bg-primary text-white shadow-sm'
-                        : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-primary/10 hover:text-primary'}`}>
-                    {m}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {error && (
-              <p className="text-xs text-red-500 bg-red-50 dark:bg-red-900/20 rounded-xl px-3 py-2">{error}</p>
-            )}
-
-            {/* Botón cobrar */}
-            <button onClick={handleCobrar} disabled={selling || cart.length === 0}
-              className="w-full py-3.5 rounded-xl bg-primary hover:bg-red-600 disabled:opacity-50 text-white font-bold text-base transition-colors flex items-center justify-center gap-2">
-              {selling
-                ? <span className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin"/>
-                : <>Cobrar ${total.toLocaleString()}</>
-              }
-            </button>
-          </div>
-        </div>
+        {/* ── Ticket lateral (escritorio) ── */}
+        <aside aria-label="Ticket" className="hidden lg:flex w-[360px] xl:w-[400px] flex-shrink-0 flex-col min-h-0 bg-white dark:bg-gray-900 border-l border-gray-200 dark:border-gray-800">
+          {ticket}
+        </aside>
       </div>
+
+      {/* ── Barra inferior del ticket (móvil y tablet) ── */}
+      <div className="lg:hidden fixed inset-x-0 bottom-0 z-30 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-gradient-to-t from-gray-100 via-gray-100/95 to-transparent dark:from-gray-950 dark:via-gray-950/95">
+        <button type="button" onClick={() => setSheetOpen(true)} aria-haspopup="dialog" aria-expanded={sheetOpen}
+          className={`${TAP} ${FOCUS} w-full min-h-[56px] rounded-2xl px-4 flex items-center gap-3 text-white shadow-xl transition-colors
+            ${cart.length ? 'bg-primary shadow-primary/25 active:bg-red-600' : 'bg-gray-900 dark:bg-gray-800'}`}>
+          <span className="relative">
+            <FiShoppingCart size={20}/>
+            {units > 0 && (
+              <span className="absolute -right-2.5 -top-2.5 grid min-w-[20px] h-5 place-items-center rounded-full bg-white px-1 text-[11px] font-bold text-primary tabular-nums">{units}</span>
+            )}
+          </span>
+          <span className="font-semibold">{cart.length ? 'Ver ticket y cobrar' : 'Ticket vacío'}</span>
+          <span className="ml-auto flex items-center gap-1.5 text-lg font-bold tabular-nums">
+            {money(total)} <FiChevronUp size={18}/>
+          </span>
+        </button>
+      </div>
+
+      {/* ── Hoja del ticket (móvil y tablet) ── */}
+      {sheetOpen && (
+        <div className="lg:hidden fixed inset-0 z-40 flex items-end justify-center bg-black/50 animate-[fadeIn_200ms_ease-out]"
+          onMouseDown={(e) => { if (e.target === e.currentTarget) setSheetOpen(false) }}>
+          <div role="dialog" aria-modal="true" aria-label="Ticket"
+            className="flex w-full sm:max-w-lg max-h-[92dvh] flex-col overflow-hidden rounded-t-3xl bg-white dark:bg-gray-900 shadow-2xl animate-[sheetUp_280ms_cubic-bezier(0.32,0.72,0,1)]">
+            <div className="mx-auto mt-2 h-1.5 w-10 shrink-0 rounded-full bg-gray-300 dark:bg-gray-700" aria-hidden="true"/>
+            {ticket}
+          </div>
+        </div>
+      )}
 
       {/* Comprobante modal */}
       {receipt && (
