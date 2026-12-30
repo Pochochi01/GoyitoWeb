@@ -19,6 +19,7 @@ import PagoExito             from './Pages/Pago/PagoExito.jsx'
 import PagoError             from './Pages/Pago/PagoError.jsx'
 import CompradorDashboard    from './Pages/Comprador/CompradorDashboard.jsx'
 import About                from './Pages/About.jsx'
+import UpdatePrompt         from './version/UpdatePrompt.jsx'
 
 const App = () => {
   const [orderPopup, setOrderPopup] = React.useState(false)
@@ -89,6 +90,8 @@ const App = () => {
             }/>
           </Routes>
         </BrowserRouter>
+        {/* Aviso de nueva versión publicada (solo en producción) */}
+        <UpdatePrompt/>
       </CartProvider>
     </AuthProvider>
     </DesignProvider>

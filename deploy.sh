@@ -56,8 +56,10 @@ echo ""
 echo "▶ [5/6] Compilando frontend..."
 cd "$PROJECT/frontend"
 npm install
-npm run build
-echo "   ✓ Frontend compilado en frontend/dist/"
+# Compila en dist-next, verifica y publica con un renombre (ver frontend-release.sh).
+# Reversión: bash "$PROJECT/frontend-release.sh" --rollback
+bash "$PROJECT/frontend-release.sh"
+echo "   ✓ Frontend publicado en frontend/dist/"
 
 # ── 6. Permisos y reinicio ────────────────────────────────────
 echo ""

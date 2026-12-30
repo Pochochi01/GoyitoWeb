@@ -69,7 +69,16 @@ app.use('/uploads', (_req, res) => res.status(404).json({ message: 'Imagen no en
 // Este bloque es un fallback por si el backend corre sin Nginx.
 if (process.env.NODE_ENV === 'production') {
   const frontendDist = path.join(__dirname, '..', 'frontend', 'dist')
-  app.use(express.static(frontendDist))
+  // Misma política de caché que Nginx: HTML/version.json se revalidan,
+  // /assets (con hash en el nombre) se cachean para siempre.
+  app.use(express.static(frontendDist, {
+    setHeaders: (res, filePath) => {
+      const rel = path.relative(frontendDist, filePath).split(path.sep).join('/')
+      if (rel === 'version.json')        res.setHeader('Cache-Control', 'no-store')
+      else if (rel.startsWith('assets/')) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
+      else                                res.setHeader('Cache-Control', 'no-cache')
+    },
+  }))
 }
 
 // ─── API ───────────────────────────────────────────────────────
