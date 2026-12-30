@@ -14,7 +14,10 @@ import HeroSlide, { normalizeSlides } from './HeroSlide.jsx'
 import { useDesign } from '../../context/DesignContext.jsx'
 
 const Hero = ({ handleOrderPopup }) => {
-  const { design } = useDesign()
+  const { design, heroMeta } = useDesign()
+  // Primera visita sin copia local: esperar al servidor en vez de mostrar
+  // los slides por defecto y luego cambiarlos.
+  const waiting = heroMeta?.status === 'loading' && !heroMeta?.fromCache
   // Datos validados: tolera null, items rotos y campos vacíos
   const slides = normalizeSlides(design?.hero?.slides)
   const multi  = slides.length > 1
@@ -61,6 +64,16 @@ const Hero = ({ handleOrderPopup }) => {
           <motion.div style={{ y: contentY, opacity: contentOpacity }} className="w-full px-4 sm:px-8 py-8 sm:py-12 lg:py-16 relative">
           <motion.div initial={reduce ? false : { opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.9, ease: EASE_OUT }}>
+            {waiting ? (
+              <div role="status" aria-label="Cargando destacados" className="grid grid-cols-1 sm:grid-cols-2 items-center gap-8 min-h-[420px] sm:min-h-[460px] animate-pulse">
+                <div className="order-2 sm:order-1 flex flex-col items-center sm:items-start gap-4">
+                  <div className="h-5 w-32 rounded-full bg-white/50 dark:bg-white/10"/>
+                  <div className="h-12 w-3/4 rounded-2xl bg-white/50 dark:bg-white/10"/>
+                  <div className="h-11 w-40 rounded-full bg-white/50 dark:bg-white/10"/>
+                </div>
+                <div className="order-1 sm:order-2 mx-auto w-[clamp(180px,40vw,420px)] aspect-square rounded-full bg-white/40 dark:bg-white/5"/>
+              </div>
+            ) : (
             <section aria-roledescription="carrusel" aria-label="Destacados"
               className={`hero-slider ${multi ? "hero-slider--dots" : ""}`}>
               <Slider {...settings}>
@@ -71,6 +84,7 @@ const Hero = ({ handleOrderPopup }) => {
                 ))}
               </Slider>
             </section>
+            )}
           </motion.div>
           </motion.div>
         </motion.div>

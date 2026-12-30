@@ -20,6 +20,7 @@ import Button    from '../Shared/button.jsx'
 import { TiltCard } from '../Motion/motion.jsx'
 import { imgFallback } from '../Shared/ProductImage.jsx'
 import { DEFAULT_DESIGN } from '../../context/DesignContext.jsx'
+import { resolveSettingsImage } from '../../api/services/settingsService.js'
 
 // Imágenes de asset por defecto, indexadas por posición del slide
 export const DEFAULT_IMAGES = [headphone, macbook, vr]
@@ -143,7 +144,7 @@ export default function HeroSlide({ slide, index = 0, onCta, priority = false, i
 
         {/* Imagen */}
         <div className="min-w-0 order-1 [@container(min-width:600px)]:order-2">
-          <HeroImage src={imageUrl} fallback={defaultImageFor(index)} alt={alt}
+          <HeroImage src={resolveSettingsImage(imageUrl)} fallback={defaultImageFor(index)} alt={alt}
             priority={priority} interactive={interactive}/>
         </div>
       </div>

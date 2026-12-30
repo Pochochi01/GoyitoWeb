@@ -11,6 +11,8 @@
  */
 import React, { useState, useEffect, useRef } from 'react'
 import HeroSlide, { normalizeSlides } from '../../../Components/Hero/HeroSlide.jsx'
+import { resolveSettingsImage } from '../../../api/services/settingsService.js'
+import { usePendingWork } from '../../../version/pendingWork.js'
 import { FiUpload, FiSave, FiPlus, FiTrash2, FiChevronLeft,
          FiChevronRight, FiRefreshCw, FiImage, FiAlertCircle,
          FiPhone, FiMessageSquare, FiExternalLink, FiCheck } from 'react-icons/fi'
@@ -23,9 +25,9 @@ const inputCls = 'w-full px-4 py-2.5 rounded-xl border border-gray-200 dark:bord
 const MAX_IMG_MB = 1.5
 
 /** Lee un File y lo devuelve como base64. Rechaza si supera MAX_IMG_MB. */
-const toBase64 = (file) => new Promise((resolve, reject) => {
-  if (file.size > MAX_IMG_MB * 1024 * 1024) {
-    reject(new Error(`La imagen supera ${MAX_IMG_MB} MB. Reducí su tamaño.`))
+const toBase64 = (file, maxMb = MAX_IMG_MB) => new Promise((resolve, reject) => {
+  if (file.size > maxMb * 1024 * 1024) {
+    reject(new Error(`La imagen supera ${maxMb} MB. Reducí su tamaño.`))
     return
   }
   const reader = new FileReader()
@@ -63,25 +65,28 @@ const SaveBtn = ({ onClick, saved, label, error, disabled, disabledLabel }) => (
   </div>
 )
 
-// fn puede devolver { ok, error } (DesignContext.save). Sólo se muestra
-// "¡Guardado!" si realmente se persistió.
+// fn puede devolver { ok, error } o una promesa de eso (Hero → servidor).
+// Sólo se muestra "¡Guardado!" si realmente se persistió.
 const useSaveBtn = () => {
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState('')
+  const [busy, setBusy]   = useState(false)
   const timer = React.useRef()
-  const trigger = (fn) => {
-    const res = fn()
+  const trigger = async (fn) => {
     clearTimeout(timer.current)
-    if (res && res.ok === false) { setSaved(false); setError(res.error || 'No se pudo guardar'); return }
-    setError('')
+    setError(''); setBusy(true)
+    let res
+    try { res = await fn() } catch (e) { res = { ok: false, error: e?.message } } finally { setBusy(false) }
+    if (res && res.ok === false) { setSaved(false); setError(res.error || 'No se pudo guardar'); return res }
     setSaved(true)
     timer.current = setTimeout(() => setSaved(false), 2200)
+    return res
   }
-  return { saved, error, trigger }
+  return { saved, error, busy, trigger }
 }
 
 /** Upload de imagen individual → devuelve base64 */
-const ImageUpload = ({ preview, onBase64, label, height = 'h-32', imgClass = 'object-cover' }) => {
+const ImageUpload = ({ preview, onBase64, label, height = 'h-32', imgClass = 'object-cover', maxMb = MAX_IMG_MB }) => {
   const [err, setErr] = useState('')
 
   const handleFile = async (e) => {
@@ -89,7 +94,7 @@ const ImageUpload = ({ preview, onBase64, label, height = 'h-32', imgClass = 'ob
     if (!file) return
     setErr('')
     try {
-      const b64 = await toBase64(file)
+      const b64 = await toBase64(file, maxMb)
       onBase64(b64)
     } catch (ex) { setErr(ex.message) }
   }
@@ -105,10 +110,12 @@ const ImageUpload = ({ preview, onBase64, label, height = 'h-32', imgClass = 'ob
           : <div className="flex flex-col items-center gap-2 text-gray-400">
               <FiImage size={22}/>
               <span className="text-xs">Subir imagen</span>
-              <span className="text-[10px] text-gray-300">máx. {MAX_IMG_MB} MB</span>
+              <span className="text-[10px] text-gray-300">máx. {maxMb} MB</span>
             </div>
         }
-        <input type="file" accept="image/*" className="hidden" onChange={handleFile}/>
+        {/* value='' → elegir el mismo archivo de nuevo vuelve a disparar onChange,
+            y el input no queda con archivos "pendientes" una vez leídos */}
+        <input type="file" accept="image/*" className="hidden" onChange={handleFile} onClick={e => { e.currentTarget.value = '' }}/>
       </label>
       {err && <p className="text-xs text-red-500 mt-1">{err}</p>}
       {preview && (
@@ -131,13 +138,40 @@ const ImageUpload = ({ preview, onBase64, label, height = 'h-32', imgClass = 'ob
  *  - Agregar campos extra en DEFAULT_DESIGN.hero.slides
  */
 const MAX_SLIDES = 5
+// El servidor convierte a WebP (máx. 1200px) y acepta hasta 10 MB
+const HERO_IMG_MB = 8
 
 function HeroEditor() {
-  const { design, updateHero } = useDesign()
-  const { saved, error: saveError, trigger }     = useSaveBtn()
+  const { design, heroMeta, refreshHero, readLegacyHero, updateHero } = useDesign()
+  const { saved, error: saveError, busy: saving, trigger } = useSaveBtn()
   const [slides, setSlides]    = useState(() => normalizeSlides(design?.hero?.slides))
+  // Lo último confirmado por el servidor: base para saber si hay cambios
+  const [baseline, setBaseline] = useState(() => normalizeSlides(design?.hero?.slides))
+  const [baseUpdatedAt, setBaseUpdatedAt] = useState(heroMeta?.updatedAt ?? null)
+  const [conflict, setConflict] = useState(false)
+  const [legacyDismissed, setLegacyDismissed] = useState(false)
   const [preview, setPreview]  = useState(0)
   const timerRef               = useRef()
+
+  const dirty = JSON.stringify(slides) !== JSON.stringify(baseline)
+  // Protege los cambios ante una actualización de versión del frontend
+  usePendingWork(dirty, 'Hay cambios del Hero sin guardar')
+
+  // Llega (o cambia) la versión del servidor: se adopta solo si el admin no
+  // está editando, para no pisar su trabajo.
+  const serverSlides = design?.hero?.slides
+  useEffect(() => {
+    if (heroMeta?.status !== 'ready' || dirty) return
+    const fresh = normalizeSlides(serverSlides)
+    setSlides(fresh); setBaseline(fresh); setBaseUpdatedAt(heroMeta.updatedAt ?? null)
+    setPreview(p => Math.min(p, fresh.length - 1))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [serverSlides, heroMeta?.status, heroMeta?.updatedAt, dirty])
+
+  // Hero guardado solo en este navegador por la versión anterior del sistema
+  const legacy = React.useMemo(() => readLegacyHero?.(), [readLegacyHero])
+  const showLegacy = !legacyDismissed && heroMeta?.status === 'ready' && legacy &&
+    JSON.stringify(normalizeSlides(legacy)) !== JSON.stringify(baseline)
 
   // Auto-avance del preview
   useEffect(() => {
@@ -166,14 +200,55 @@ function HeroEditor() {
     setSlides(prev => { const next = prev.filter((_, i) => i !== idx); setPreview(0); return next })
   }
 
-  const handleSave = () => trigger(() => updateHero({ slides }))
+  const handleSave = () => trigger(async () => {
+    const res = await updateHero({ slides }, { expectedUpdatedAt: baseUpdatedAt })
+    setConflict(!!res.conflict)
+    // Tras guardar, el efecto de arriba adopta la versión confirmada por el servidor
+    if (res.ok) setBaseline(slides)
+    return res
+  })
+
+  const reloadFromServer = async () => {
+    setConflict(false)
+    setBaseline(slides)          // marca "sin cambios" para que el efecto adopte lo del servidor
+    await refreshHero()
+  }
+
+  const canSave = heroMeta?.status === 'ready' && dirty && !saving
 
   // Misma normalización que el Hero público (textos vacíos, ids, etc.)
   const previewSlides = normalizeSlides(slides)
 
   return (
     <SectionCard title="🖼️ Hero — Slider principal"
-      tip={`Máx. ${MAX_SLIDES} slides. Las imágenes se guardan como base64 en el navegador (máx. ${MAX_IMG_MB} MB c/u).`}>
+      tip={`Máx. ${MAX_SLIDES} slides. Se guarda en el servidor: todos los navegadores y dispositivos ven lo mismo (imágenes hasta ${HERO_IMG_MB} MB).`}>
+
+      {heroMeta?.status === 'loading' && (
+        <p role="status" className="mb-4 text-sm text-gray-500 dark:text-gray-400">Cargando la configuración publicada…</p>
+      )}
+      {heroMeta?.status === 'error' && (
+        <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 rounded-xl bg-red-50 dark:bg-red-900/20 px-4 py-3 text-sm text-red-700 dark:text-red-300">
+          No se pudo leer la configuración del servidor. Para no reemplazarla por error, el guardado está desactivado.
+          <button type="button" onClick={refreshHero} className="font-semibold underline">Reintentar</button>
+        </div>
+      )}
+      {conflict && (
+        <div role="alert" className="mb-4 flex flex-wrap items-center gap-3 rounded-xl bg-amber-50 dark:bg-amber-900/20 px-4 py-3 text-sm text-amber-800 dark:text-amber-200">
+          Otro administrador guardó cambios mientras editabas. Tus cambios no se guardaron.
+          <button type="button" onClick={reloadFromServer} className="font-semibold underline">Ver la versión actual (descarta tus cambios)</button>
+        </div>
+      )}
+      {showLegacy && (
+        <div className="mb-4 rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/20 px-4 py-3 text-sm text-blue-800 dark:text-blue-200">
+          <p className="font-semibold">Este navegador tiene un Hero guardado solo localmente</p>
+          <p className="mt-0.5">Lo editaste con la versión anterior del sistema y nunca se publicó: solo se veía en este navegador. Podés cargarlo en el editor, revisarlo y guardarlo para publicarlo.</p>
+          <div className="mt-2 flex flex-wrap gap-3">
+            <button type="button" onClick={() => { setSlides(normalizeSlides(legacy)); setPreview(0); setLegacyDismissed(true) }}
+              className="font-semibold underline">Cargar en el editor</button>
+            <button type="button" onClick={() => setLegacyDismissed(true)} className="underline">Ignorar</button>
+          </div>
+        </div>
+      )}
 
       {/* Vista previa: mismo componente y reglas que el Hero público.
           Es responsive por contenedor, así que a este ancho se ve igual
@@ -224,7 +299,8 @@ function HeroEditor() {
               {/* Imagen */}
               <div className="sm:col-span-1">
                 <ImageUpload
-                  preview={slide.imageUrl}
+                  preview={resolveSettingsImage(slide.imageUrl)}
+                  maxMb={HERO_IMG_MB}
                   onBase64={b64 => update(idx, 'imageUrl', b64)}
                   label="Imagen del slide"
                   height="h-24"
@@ -258,7 +334,9 @@ function HeroEditor() {
           <FiPlus size={14}/> Agregar slide ({slides.length}/{MAX_SLIDES})
         </button>
         <div className="flex-1"/>
-        <SaveBtn onClick={handleSave} saved={saved} error={saveError} label="Hero"/>
+        {dirty && !saving && <span className="text-xs text-amber-600 dark:text-amber-400">Cambios sin guardar</span>}
+        <SaveBtn onClick={handleSave} saved={saved} error={saveError} label="Hero"
+          disabled={!canSave && !saved} disabledLabel={saving ? 'Guardando…' : heroMeta?.status !== 'ready' ? 'Guardar Hero' : 'Sin cambios'}/>
       </div>
     </SectionCard>
   )
