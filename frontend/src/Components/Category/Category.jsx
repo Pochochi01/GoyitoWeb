@@ -4,15 +4,24 @@
  * Lee las categorías activas desde la API (`/categories`). El header
  * (tag/title/desc) sigue siendo configurable desde DesignContext.
  *
- * Estructura de la grilla (2 filas):
- *  Fila 1: [cat-1 x1] [cat-2 x1] [cat-3 x2 (doble ancho)]
- *  Fila 2: [cat-4 x2] [cat-5 x1] [cat-6 x1]
+ * Estructura de la grilla:
+ *  Desktop (lg, 4 columnas):  [1] [1] [2 ancha]  /  [2 ancha] [1] [1]
+ *  Tablet  (sm, 2 columnas):  [1] [1] / [ancha] / [ancha] / [1] [1]
+ *  Mobile  (1 columna):       todas a ancho completo
  *
- * Si hay menos de 6 categorías activas, los slots vacíos se ocultan.
+ * Si hay menos de 6 categorías activas, los slots vacíos muestran un placeholder.
  * Si hay más, solo se muestran las primeras 6 (ordenadas por `orden`).
  *
  * El botón "Ver" navega a /tienda?categoria=<nombre> y la tienda
  * aplica ese filtro automáticamente.
+ *
+ * Diseño de la card: dos zonas que nunca se superponen.
+ *  - Zona de texto: siempre sobre el tramo del gradiente con contraste AA
+ *    verificado para su color de texto. La imagen no pasa por detrás del
+ *    texto, así que su color no afecta la legibilidad.
+ *  - Zona de imagen: una caja flexible con padding; la imagen la llena con
+ *    object-contain. Cualquier imagen (cuadrada, horizontal, vertical, PNG
+ *    transparente, JPG, WebP) se adapta sola, sin tamaños por imagen.
  */
 import React, { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -25,54 +34,155 @@ import smartwatch2 from '../../assets/Category/smartwatch2.png'
 import { useDesign } from '../../context/DesignContext.jsx'
 import categoryService from '../../api/services/categoryService'
 import { TiltCard, Reveal } from '../Motion/motion.jsx'
+import { imgFallback } from '../Shared/ProductImage.jsx'
 
 // Imágenes de fallback por índice (cuando la categoría no tiene imagen propia)
 const DEFAULT_IMGS = [earphone, watch, speaker, gaming, macbook, smartwatch2]
 
-// Estilo visual fijo por posición (gradiente + ubicación de imagen + colores de botón)
-// Las imágenes usan tamaños responsivos: w-[Xpx] como base mobile chico,
-// sm:w-[Ypx] para tablet, lg:w-[Zpx] para desktop. Esto evita que se desborden.
+// ─── Identidad visual por posición ────────────────────────────
+// Solo color: gradiente, tono del texto y botón. Nada de tamaños ni
+// posiciones de imagen (eso lo resuelve el layout, igual para todas).
+//
+// `tone` decide el color del texto:
+//   'dark'  → fondo oscuro, texto blanco
+//   'light' → fondo claro, texto gray-900
+// Contraste WCAG AA (≥ 4.5:1) verificado en el tramo del gradiente donde va
+// el texto. Rojo y azul van del tono oscuro (texto) al color de marca (imagen).
 const CARD_STYLES = [
-  { gradient: 'from-black/90 to-white/50',           imgClass: 'w-[120px] h-[160px] sm:w-[150px] sm:h-[200px] lg:w-[200px] lg:h-[200px] absolute top-2 right-2 sm:left-24 sm:right-auto lg:left-40 rotate-180',          btnBg: 'bg-primary',  btnTxt: 'text-white'       },
-  { gradient: 'from-brandYellow to-brandYellow/70',  imgClass: 'w-[140px] h-[140px] sm:w-[200px] sm:h-[200px] lg:w-[210px] lg:h-[210px] absolute top-2 -right-4 sm:top-[4px] sm:-right-8',                              btnBg: 'bg-white',   btnTxt: 'text-brandYellow' },
-  { gradient: 'from-primary to-primary/70',          imgClass: 'w-[180px] sm:w-[260px] lg:w-[320px] h-auto absolute top-1/2 -translate-y-1/2 -right-4 sm:right-0',                                                       btnBg: 'bg-white',   btnTxt: 'text-primary'     },
-  { gradient: 'from-gray-400 to-gray-200',           imgClass: 'w-[160px] sm:w-[200px] lg:w-[220px] h-auto absolute top-1/2 -translate-y-1/2 right-2',                                                                    btnBg: 'bg-primary',  btnTxt: 'text-white'       },
-  { gradient: 'from-brandGreen to-brandGreen/70',    imgClass: 'w-[130px] h-[130px] sm:w-[170px] sm:h-[170px] lg:w-[220px] lg:h-[220px] absolute top-2 -right-2 sm:top-[4px]',                                           btnBg: 'bg-white',   btnTxt: 'text-brandGreen'  },
-  { gradient: 'from-brandBlue to-brandBlue/50',      imgClass: 'w-[120px] h-[120px] sm:w-[150px] sm:h-[150px] lg:w-[200px] lg:h-[200px] absolute top-2 -right-2 sm:top-[4px]',                                           btnBg: 'bg-white',   btnTxt: 'text-brandBlue'   },
+  { gradient: 'from-gray-900 via-gray-800 to-gray-700',       tone: 'dark',  button: 'bg-primary text-white hover:bg-red-600' },
+  { gradient: 'from-amber-400 via-brandYellow to-brandYellow', tone: 'light', button: 'bg-gray-900 text-white hover:bg-gray-800' },
+  { gradient: 'from-red-700 via-red-600 to-primary',          tone: 'dark',  button: 'bg-white text-red-700 hover:bg-red-50' },
+  { gradient: 'from-gray-300 via-gray-200 to-gray-100',       tone: 'light', button: 'bg-gray-900 text-white hover:bg-gray-800' },
+  { gradient: 'from-green-500 via-brandGreen to-brandGreen',  tone: 'light', button: 'bg-gray-900 text-white hover:bg-gray-800' },
+  { gradient: 'from-blue-700 via-blue-600 to-brandBlue',      tone: 'dark',  button: 'bg-white text-blue-700 hover:bg-blue-50' },
 ]
 
+const TONE_TEXT = {
+  dark:  { main: 'text-white',    soft: 'text-white/85' },
+  light: { main: 'text-gray-900', soft: 'text-gray-800' },
+}
+
+// Composición de la grilla: posición → ancho. Fila 1: 1+1+2, fila 2: 2+1+1.
+const SLOTS = [
+  { span: 1, delay: 0.00 }, { span: 1, delay: 0.08 }, { span: 2, delay: 0.16 },
+  { span: 2, delay: 0.00 }, { span: 1, delay: 0.08 }, { span: 1, delay: 0.16 },
+]
+
+// ─── Distribución por tipo de card ────────────────────────────
+// Ancha:  texto | imagen. Mitad y mitad en mobile; 2fr | 3fr desde sm, donde
+//         ocupa toda la fila (tablet) o dos columnas (desktop).
+// Normal: en mobile la card es ancha → texto | imagen lado a lado.
+//         Desde sm es una columna angosta → imagen arriba, texto abajo
+//         (lado a lado, el texto quedaba en ~90px y los nombres se cortaban).
+// El gradiente sigue la misma dirección: su tramo oscuro queda bajo el texto.
+const LAYOUT = {
+  wide:   { grid: 'grid-cols-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]',
+            dir:  'bg-gradient-to-r',
+            text: 'p-4 sm:p-5 lg:p-6',
+            img:  'p-3 sm:p-4 lg:p-5' },
+  narrow: { grid: 'grid-cols-2 sm:grid-cols-1 sm:grid-rows-[minmax(0,1fr)_auto]',
+            dir:  'bg-gradient-to-r sm:bg-gradient-to-t',
+            text: 'p-4 sm:p-5 sm:pt-0',
+            img:  'p-3 sm:px-5 sm:pt-5 sm:pb-2 sm:order-first' },
+}
+
+const SPAN_CLS   = 'sm:col-span-2'                       // ancha: toda la fila en tablet, 2 de 4 en desktop
+const HEIGHT_CLS = 'h-[232px] sm:h-[300px] lg:h-[340px]'
+
+// Tamaño del nombre según el ancho de la card y el largo del texto.
+// Regla general (no por categoría): nombres largos bajan un escalón para
+// entrar en 2 líneas sin cortarse. En lg las angostas son columnas estrechas.
+const nameSize = (nombre, wide) => {
+  const long = nombre.length > 16
+  if (wide) return long ? 'text-lg sm:text-2xl lg:text-xl xl:text-2xl' : 'text-2xl sm:text-3xl xl:text-4xl'
+  return long ? 'text-lg xl:text-xl' : 'text-xl sm:text-2xl lg:text-xl xl:text-2xl'
+}
+const RADIUS_CLS = 'rounded-2xl sm:rounded-3xl'
+
+// ─── Imagen de la categoría ───────────────────────────────────
+function CategoryImage({ src, fallback, alt, tone }) {
+  // Si la imagen del admin falla, se usa la imagen por defecto de la posición;
+  // si esa también fallara, imgFallback pone la imagen genérica de producto.
+  const [current, setCurrent] = useState(src)
+  useEffect(() => { setCurrent(src) }, [src])
+
+  return (
+    <img
+      src={current}
+      alt={alt}
+      loading="lazy"
+      decoding="async"
+      draggable={false}
+      onError={(e) => {
+        if (current !== fallback) setCurrent(fallback)
+        else imgFallback(e)
+      }}
+      // Sin mix-blend: en cards de color teñiría el producto. La sombra da
+      // volumen a los PNG transparentes sin alterar sus colores.
+      className={`block w-full h-full object-contain object-center select-none
+        transition-transform duration-500 ease-out-expo
+        motion-safe:group-hover/cat:scale-105
+        ${tone === 'light'
+          ? 'drop-shadow-[0_10px_16px_rgba(0,0,0,0.18)]'
+          : 'drop-shadow-[0_14px_22px_rgba(0,0,0,0.35)]'}`}
+    />
+  )
+}
+
+// ─── Card ─────────────────────────────────────────────────────
 const CategoryCard = ({ category, style, defaultImg, span = 1, delay = 0 }) => {
-  // En mobile (< sm) NO se aplica col-span-2 — todas las cards ocupan ancho completo.
-  // El doble ancho solo importa cuando hay grid de 3+ columnas.
-  const spanCls = span === 2 ? 'sm:col-span-2' : ''
+  const wide    = span === 2
+  const spanCls = wide ? SPAN_CLS : ''
+
   if (!category) {
     return (
-      <div className={`${spanCls} rounded-2xl sm:rounded-3xl h-[220px] sm:h-[280px] lg:h-[320px] bg-gray-100 dark:bg-gray-800/40 border border-dashed border-gray-200 dark:border-gray-700`}/>
+      <div aria-hidden="true"
+        className={`${spanCls} ${HEIGHT_CLS} ${RADIUS_CLS} bg-gray-100 dark:bg-gray-800/40 border border-dashed border-gray-200 dark:border-gray-700`}/>
     )
   }
+
   const imgSrc = category.imagenUrl || defaultImg
   const target = `/tienda?categoria=${encodeURIComponent(category.nombre)}`
+  const layout = wide ? LAYOUT.wide : LAYOUT.narrow
+  const text   = TONE_TEXT[style.tone]
+
   return (
-    <Reveal delay={delay} className={`${spanCls} h-[220px] sm:h-[280px] lg:h-[320px]`}>
-    <TiltCard max={6} lift={0} className="h-full">
-    <div className={`h-full py-6 sm:py-10 pl-3 sm:pl-5
-      bg-gradient-to-br ${style.gradient} text-white rounded-2xl sm:rounded-3xl relative
-      flex items-end overflow-hidden group/cat`}>
-      <div className="mb-2 sm:mb-4 sm:pl-2 max-w-[55%] sm:max-w-[60%]">
-        <p className="mb-[2px] text-gray-200 text-xs sm:text-sm">Disfruta</p>
-        <p className="text-lg sm:text-2xl font-semibold mb-[2px]">Con</p>
-        <p className="text-xl sm:text-3xl xl:text-4xl font-bold opacity-30 mb-3 sm:mb-4 relative z-10 line-clamp-2 break-words">{category.nombre}</p>
-        <Link to={target}
-          className={`${style.btnBg} ${style.btnTxt} inline-flex items-center cursor-pointer transition-transform duration-200 ease-out hover:scale-105 active:scale-[0.97]
-            py-2 px-5 sm:px-8 rounded-full relative z-10 text-xs sm:text-sm font-semibold
-            min-h-[40px] sm:min-h-[44px]`}>
-          Ver
-        </Link>
-      </div>
-      <img src={imgSrc} alt={category.nombre} loading="lazy"
-        className={`${style.imgClass} object-contain pointer-events-none transition-transform duration-500 ease-out-expo group-hover/cat:scale-105`}/>
-    </div>
-    </TiltCard>
+    <Reveal delay={delay} className={`${spanCls} ${HEIGHT_CLS}`}>
+      <TiltCard max={6} lift={0} className="h-full">
+        {/* ring sutil en modo oscuro: la card oscura no se funde con el fondo de la página */}
+        <article className={`group/cat relative h-full overflow-hidden ${RADIUS_CLS} dark:ring-1 dark:ring-inset dark:ring-white/10
+          ${layout.dir} ${style.gradient} grid ${layout.grid}`}>
+
+          {/* Zona de texto: por encima de la imagen y nunca tapada por ella */}
+          <div className={`relative z-10 min-w-0 flex flex-col justify-end gap-1 ${layout.text}`}>
+            {/* Una sola línea: libera altura para la imagen en las cards angostas */}
+            <p className="text-sm sm:text-base leading-tight">
+              <span className={`font-medium ${text.soft}`}>Disfruta</span>{' '}
+              <span className={`font-semibold ${text.main}`}>con</span>
+            </p>
+            <h3 className={`font-extrabold leading-[1.1] tracking-tight line-clamp-3 break-words hyphens-auto
+              ${nameSize(category.nombre, wide)} ${text.main}`}
+              lang="es" title={category.nombre}>
+              {category.nombre}
+            </h3>
+            <div className="pt-2 sm:pt-3">
+              <Link to={target} aria-label={`Ver productos de ${category.nombre}`}
+                className={`${style.button} inline-flex items-center justify-center min-h-[44px] px-6 sm:px-8 rounded-full
+                  text-sm font-semibold shadow-sm transition-[background-color,transform] duration-200 ease-out
+                  motion-safe:hover:scale-105 active:scale-[0.97]
+                  focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-current`}>
+                Ver
+              </Link>
+            </div>
+          </div>
+
+          {/* Zona de imagen: caja flexible; la imagen la llena sin deformarse */}
+          {/* Por debajo del texto (z-10); pointer-events-none: nunca bloquea el botón */}
+          <div className={`relative min-w-0 min-h-0 flex items-center justify-center pointer-events-none ${layout.img}`}>
+            <CategoryImage src={imgSrc} fallback={defaultImg} alt={category.nombre} tone={style.tone}/>
+          </div>
+        </article>
+      </TiltCard>
     </Reveal>
   )
 }
@@ -94,6 +204,10 @@ const Category = () => {
   // Acceder a la posición n (0-5); si no existe devuelve null y se renderiza placeholder
   const cat = (i) => categories[i] || null
 
+  // 1 columna → 2 en tablet → 4 en desktop. Con 2 columnas la ancha ocupa la
+  // fila entera; con 3 (diseño anterior) dejaba huecos.
+  const gridCls = 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4'
+
   return (
     <div className="py-5 relative overflow-hidden min-h-[550px]">
       <div className="container">
@@ -105,9 +219,9 @@ const Category = () => {
         </div>
 
         {loading ? (
-          <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-4 gap-4" aria-busy="true">
-            {[1, 1, 2].map((span, i) => (
-              <div key={i} className={`${span === 2 ? 'sm:col-span-2' : ''} h-[220px] sm:h-[280px] lg:h-[320px] rounded-2xl sm:rounded-3xl bg-gray-100 dark:bg-gray-800 animate-pulse`}/>
+          <div className={gridCls} aria-busy="true" aria-label="Cargando categorías">
+            {SLOTS.slice(0, 3).map((s, i) => (
+              <div key={i} className={`${s.span === 2 ? SPAN_CLS : ''} ${HEIGHT_CLS} ${RADIUS_CLS} bg-gray-100 dark:bg-gray-800 animate-pulse`}/>
             ))}
           </div>
         ) : categories.length === 0 ? (
@@ -115,21 +229,12 @@ const Category = () => {
             No hay categorías activas para mostrar.
           </div>
         ) : (
-          <>
-            {/* Fila 1: 1+1+2 columnas */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-              <CategoryCard category={cat(0)} style={CARD_STYLES[0]} defaultImg={DEFAULT_IMGS[0]} delay={0.00} span={1}/>
-              <CategoryCard category={cat(1)} style={CARD_STYLES[1]} defaultImg={DEFAULT_IMGS[1]} delay={0.08} span={1}/>
-              <CategoryCard category={cat(2)} style={CARD_STYLES[2]} defaultImg={DEFAULT_IMGS[2]} delay={0.16} span={2}/>
-            </div>
-
-            {/* Fila 2: 2+1+1 columnas */}
-            <div className="pt-8 grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-              <CategoryCard category={cat(3)} style={CARD_STYLES[3]} defaultImg={DEFAULT_IMGS[3]} delay={0.00} span={2}/>
-              <CategoryCard category={cat(4)} style={CARD_STYLES[4]} defaultImg={DEFAULT_IMGS[4]} delay={0.08} span={1}/>
-              <CategoryCard category={cat(5)} style={CARD_STYLES[5]} defaultImg={DEFAULT_IMGS[5]} delay={0.16} span={1}/>
-            </div>
-          </>
+          <div className={gridCls}>
+            {SLOTS.map((s, i) => (
+              <CategoryCard key={i} category={cat(i)} style={CARD_STYLES[i]}
+                defaultImg={DEFAULT_IMGS[i]} span={s.span} delay={s.delay}/>
+            ))}
+          </div>
         )}
       </div>
     </div>
