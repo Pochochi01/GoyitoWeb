@@ -17,16 +17,21 @@ async function searchProducts(req, res, next) {
 
     const [rows] = await pool.query(
       `SELECT p.id, p.titulo AS title, p.precio AS price, p.descuento AS discount,
-              p.imagen AS image, p.barcode, c.nombre AS category,
+              -- Imagen principal = products.imagen. Respaldo coherente si falta:
+              -- la primera imagen extra del MISMO producto según su orden.
+              COALESCE(NULLIF(p.imagen, ''),
+                (SELECT pi.ruta FROM product_images pi
+                  WHERE pi.producto_id = p.id ORDER BY pi.orden, pi.id LIMIT 1)) AS image,
+              p.barcode, c.nombre AS category,
               COALESCE(ps.stock, 0) AS stock, ps.costo
        FROM products p
        JOIN categories c ON c.id = p.categoria_id
        LEFT JOIN product_stock ps ON ps.producto_id = p.id
        WHERE p.activo = 1
-         AND p.titulo LIKE ?
+         AND (p.titulo LIKE ? OR p.barcode = ?)
        ORDER BY p.titulo
        LIMIT ?`,
-      [`%${q}%`, +limit]
+      [`%${q}%`, q, +limit]
     )
     res.json(rows)
   } catch (err) { next(err) }
