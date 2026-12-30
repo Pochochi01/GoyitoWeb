@@ -42,10 +42,10 @@ const Products = () => {
         <Heading title="Nuestros Productos" subtitle={"Conozca Nuestros Productos"}/>
 
         {loading ? (
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-5 mb-10" aria-busy="true" aria-label="Cargando productos">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5 lg:gap-6 mb-10" aria-busy="true" aria-label="Cargando productos">
             {Array.from({ length: 4 }).map((_, i) => (
               <div key={i} className="rounded-2xl overflow-hidden ring-1 ring-black/5 dark:ring-white/5 animate-pulse">
-                <div className="aspect-square bg-gray-100 dark:bg-gray-800"/>
+                <div className="aspect-square bg-gray-100 dark:bg-gray-700"/>
                 <div className="p-4 space-y-2">
                   <div className="h-3 w-3/4 rounded bg-gray-100 dark:bg-gray-800"/>
                   <div className="h-3 w-1/3 rounded bg-gray-100 dark:bg-gray-800"/>

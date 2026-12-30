@@ -7,7 +7,8 @@ import { TiltCard, Reveal } from '../Motion/motion.jsx'
 const ProductCard = ({ data }) => {
   return (
     <div className='mb-10'>
-      <div className='grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-5'>
+      {/* 2 columnas hasta notebook (en tablet 4 quedaban de ~150px); 4 desde lg */}
+      <div className='grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5 lg:gap-6'>
         {data.map((item, i) => (
           <Reveal key={item.id} delay={i * 0.06} className='h-full'>
             <ProductCardItem item={item} />
@@ -35,7 +36,7 @@ const ProductCardItem = ({ item }) => {
     <TiltCard max={7} lift={0} className='h-full'>
       <div className='group h-full flex flex-col rounded-2xl overflow-hidden bg-white dark:bg-gray-800
                       ring-1 ring-black/5 dark:ring-white/5 shadow-sm hover:shadow-xl transition-shadow duration-300 ease-out-expo'>
-        <ProductImage src={item.img} alt={item.title}
+        <ProductImage src={item.img} alt={item.title} variant='tile'
           imgClassName='[@media(hover:hover)]:group-hover:scale-[1.04]'>
           {item.discount > 0 && (
             <span className='absolute top-2.5 left-2.5 bg-primary text-white text-[11px] font-bold px-2 py-0.5 rounded-full shadow-sm'>
@@ -44,7 +45,8 @@ const ProductCardItem = ({ item }) => {
           )}
         </ProductImage>
         <div className='flex flex-col flex-1 gap-1 p-3 sm:p-4'>
-          <h3 className='font-semibold text-sm sm:text-base leading-snug line-clamp-2 text-gray-800 dark:text-white'>{item.title}</h3>
+          {/* altura fija de 2 líneas: títulos de 1 o 2 líneas no desalinean precio ni botón */}
+          <h3 className='font-semibold text-sm sm:text-base leading-snug line-clamp-2 h-[2.75em] break-words text-gray-800 dark:text-white'>{item.title}</h3>
           <div className='flex items-baseline gap-2 mt-auto pt-1'>
             <span className={`font-bold tabular-nums ${finalPrice ? 'text-primary' : 'text-gray-900 dark:text-white'}`}>${finalPrice ?? item.price}</span>
             {finalPrice && <span className='text-xs text-gray-400 line-through tabular-nums'>${item.price}</span>}
