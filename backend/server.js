@@ -25,6 +25,7 @@ const userRoutes          = require('./routes/user.routes')
 const addressRoutes       = require('./routes/address.routes')
 const reviewRoutes        = require('./routes/review.routes')
 const settingsRoutes      = require('./routes/settings.routes')
+const integrationRoutes   = require('./routes/integration.routes')
 const paymentRoutes       = require('./routes/payment.routes')
 
 const app  = express()
@@ -97,6 +98,7 @@ app.use('/api/users',          userRoutes)
 app.use('/api/addresses',      addressRoutes)
 app.use('/api/reviews',        reviewRoutes)
 app.use('/api/settings',       settingsRoutes)
+app.use('/api/integrations',   integrationRoutes)
 app.use('/api/payments',       paymentRoutes)
 
 // ─── Health check ─────────────────────────────────────────────
@@ -123,6 +125,8 @@ app.use(errorMiddleware)
 async function start() {
   await testConnection()
   app.listen(PORT, () => logger.info(`🚀 Servidor corriendo en http://localhost:${PORT}`))
+  // Renovación periódica del token OAuth de Mercado Pago (si hay cuenta vinculada)
+  require('./services/mpOAuth.service').startRefreshScheduler()
 }
 
 start()

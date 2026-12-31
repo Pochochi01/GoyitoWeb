@@ -1,27 +1,39 @@
 'use strict'
 const { MercadoPagoConfig } = require('mercadopago')
 
-const accessToken = process.env.MP_ACCESS_TOKEN
+/*
+ * Cliente de Mercado Pago.
+ *
+ * Antes: un cliente fijo con MP_ACCESS_TOKEN del .env.
+ * Ahora: getMpClient() arma el cliente con la credencial vigente:
+ *   1. Cuenta vinculada por OAuth (Configuración → Integraciones de pago),
+ *      con renovación automática del token.
+ *   2. Si no hay cuenta vinculada: MP_ACCESS_TOKEN del .env (como antes).
+ */
 
-if (!accessToken || accessToken.startsWith('TEST-xxxx')) {
-  console.warn(
-    '[MercadoPago] ⚠️  MP_ACCESS_TOKEN no configurado o es un placeholder. ' +
-    'Configurá un token real en .env para procesar pagos.'
-  )
+// Solo para pruebas automatizadas: apunta el SDK a un servidor simulado.
+// En producción NO se define.
+if (process.env.MP_API_BASE) {
+  require('mercadopago/dist/utils/config').AppConfig.BASE_URL = process.env.MP_API_BASE.replace(/\/$/, '')
 }
 
-const mpClient = new MercadoPagoConfig({
-  accessToken: accessToken || '',
-  options: {
-    timeout: 5000,
-    retries: 3,
-  },
-})
+const OPTIONS = { timeout: 5000, retries: 3 }
 
-const mpEnvironment = accessToken?.startsWith('APP_USR-') ? 'producción' : 'sandbox (TEST)'
-const mpAccountHint = accessToken ? `${accessToken.slice(0, 12)}…` : 'NO CONFIGURADO'
+const envToken = process.env.MP_ACCESS_TOKEN
+if (!envToken || /x{4}/i.test(envToken)) {
+  console.warn('[MercadoPago] MP_ACCESS_TOKEN no configurado: los cobros requieren vincular la cuenta por OAuth.')
+}
 
-// Exporta el cliente como default + las constantes como propiedades adicionales
-module.exports            = mpClient
-module.exports.mpEnvironment = mpEnvironment
-module.exports.mpAccountHint = mpAccountHint
+/** Cliente con la credencial vigente + metadatos (sin exponer el token). */
+async function getMpClient() {
+  const { getAccessToken } = require('../services/mpOAuth.service')
+  const cred = await getAccessToken()
+  return {
+    client: new MercadoPagoConfig({ accessToken: cred.token, options: OPTIONS }),
+    source: cred.source,          // 'oauth' | 'env'
+    publicKey: cred.publicKey || '',
+    environment: cred.token.startsWith('TEST-') ? 'sandbox (TEST)' : 'producción',
+  }
+}
+
+module.exports = { getMpClient }

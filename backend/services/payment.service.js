@@ -1,7 +1,17 @@
 'use strict'
 const { Preference } = require('mercadopago')
-const mpClient       = require('../config/mp.config')
-const { mpEnvironment, mpAccountHint } = require('../config/mp.config')
+const { getMpClient } = require('../config/mp.config')
+const { markAuthRejected } = require('./mpOAuth.service')
+
+// Si MP rechaza el token de la cuenta vinculada (revocada desde MP), la
+// integración pasa a "requiere reconexión" para que el admin lo vea.
+async function withClient(fn) {
+  const mp = await getMpClient()
+  try { return await fn(mp) } catch (err) {
+    if (mp.source === 'oauth' && (err?.status === 401 || err?.cause?.status === 401)) await markAuthRejected('401 al operar')
+    throw err
+  }
+}
 
 // CLIENT_ORIGIN puede ser lista coma-separada (ej. "https://x.com,https://www.x.com").
 // Para construir back_urls necesitamos UNA URL canónica → tomamos la primera.
@@ -36,14 +46,7 @@ function validateItem(item, index) {
 }
 
 class PaymentService {
-  #preferenceAPI
-
-  constructor(client) {
-    this.#preferenceAPI = new Preference(client)
-    console.info(
-      `[PaymentService] Inicializado → ambiente: ${mpEnvironment} | cuenta: ${mpAccountHint}`
-    )
-  }
+  // La credencial se resuelve en cada operación (cuenta OAuth vigente o .env)
 
   async createPreference({
     items,
@@ -91,28 +94,27 @@ class PaymentService {
       }),
     }
 
-    console.info(
-      `[PaymentService] Creando preference | items: ${items.length} | ` +
-      `ref: ${externalReference ?? 'sin referencia'} | ambiente: ${mpEnvironment}`
-    )
-
-    const response = await this.#preferenceAPI.create({ body: preferenceBody })
-
-    console.info(`[PaymentService] Preference creada OK | id: ${response.id}`)
-
-    return {
-      id:               response.id,
-      initPoint:        response.init_point,
-      sandboxInitPoint: response.sandbox_init_point,
-      publicKey:        process.env.MP_PUBLIC_KEY ?? '',
-      environment:      mpEnvironment,
-    }
+    return withClient(async ({ client, source, publicKey, environment }) => {
+      console.info(
+        `[PaymentService] Creando preference | items: ${items.length} | ` +
+        `ref: ${externalReference ?? 'sin referencia'} | ambiente: ${environment} | credencial: ${source}`
+      )
+      const response = await new Preference(client).create({ body: preferenceBody })
+      console.info(`[PaymentService] Preference creada OK | id: ${response.id}`)
+      return {
+        id:               response.id,
+        initPoint:        response.init_point,
+        sandboxInitPoint: response.sandbox_init_point,
+        publicKey,
+        environment,
+      }
+    })
   }
 
   async getPreference(preferenceId) {
     if (!preferenceId) throw new Error("'preferenceId' es requerido")
     console.info(`[PaymentService] Buscando preference | id: ${preferenceId}`)
-    const response = await this.#preferenceAPI.get({ preferenceId })
+    const response = await withClient(({ client }) => new Preference(client).get({ preferenceId }))
     return {
       id:          response.id,
       status:      response.status ?? 'active',
@@ -124,7 +126,8 @@ class PaymentService {
   }
 }
 
-const paymentService = new PaymentService(mpClient)
+const paymentService = new PaymentService()
 
 module.exports = paymentService
 module.exports.PaymentService = PaymentService
+module.exports.withClient = withClient

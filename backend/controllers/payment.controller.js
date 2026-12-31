@@ -1,7 +1,8 @@
 'use strict'
+const crypto         = require('crypto')
 const { Payment }    = require('mercadopago')
 const paymentService = require('../services/payment.service')
-const mpClient       = require('../config/mp.config')
+const { withClient } = require('../services/payment.service')
 const SalesOrder     = require('../models/SalesOrder')
 const Product        = require('../models/Product')
 const ProductStock   = require('../models/ProductStock')
@@ -131,18 +132,48 @@ async function getPreference(req, res) {
 }
 
 // ─── POST /api/payments/webhook ───────────────────────────────
-async function webhook(req, res) {
-  res.sendStatus(200) // responder inmediatamente — MP reintenta si tarda > 5s
+// Firma de Mercado Pago (header x-signature: "ts=...,v1=...").
+// Manifest oficial: "id:<data.id>;request-id:<x-request-id>;ts:<ts>;"
+// firmado con HMAC-SHA256 usando la clave secreta de webhooks del panel de MP.
+// Solo se exige si MP_WEBHOOK_SECRET está configurado (compatibilidad).
+function _validWebhookSignature(req) {
+  const secret = process.env.MP_WEBHOOK_SECRET
+  if (!secret) return true
+  const sig = String(req.headers['x-signature'] || '')
+  const parts = Object.fromEntries(sig.split(',').map(p => p.trim().split('=').map(x => x?.trim())))
+  if (!parts.ts || !parts.v1) return false
+  let dataId = String(req.query['data.id'] ?? req.body?.data?.id ?? '')
+  if (/^[a-z0-9]+$/i.test(dataId)) dataId = dataId.toLowerCase()
+  const requestId = req.headers['x-request-id']
+  let manifest = ''
+  if (dataId) manifest += `id:${dataId};`
+  if (requestId) manifest += `request-id:${requestId};`
+  manifest += `ts:${parts.ts};`
+  const expected = crypto.createHmac('sha256', secret).update(manifest).digest('hex')
+  const a = Buffer.from(expected), b = Buffer.from(String(parts.v1))
+  return a.length === b.length && crypto.timingSafeEqual(a, b)
+}
 
-  const { type, data } = req.body
-  if (!type || !data?.id) return
+async function webhook(req, res) {
+  if (!_validWebhookSignature(req)) {
+    logger.warn('[Webhook MP] Firma inválida — notificación descartada')
+    return res.sendStatus(401)
+  }
+  const type = req.body?.type || req.query.type || req.query.topic
+  const data = req.body?.data?.id ? req.body.data : { id: req.query['data.id'] || req.query.id }
+  if (!type || !data?.id || type !== 'payment') return res.sendStatus(200)
 
   logger.info(`[Webhook MP] type=${type} | id=${data.id}`)
 
-  if (type === 'payment') {
-    _processPaymentNotification(data.id).catch(err =>
-      logger.error('[Webhook MP] Error al procesar notificación:', err.message)
-    )
+  // Se procesa ANTES de responder: si falla (MP caído, red), se responde 500
+  // y Mercado Pago reintenta. Es idempotente (UNIQUE sobre mp_payment_id),
+  // así que una notificación repetida no duplica órdenes ni stock.
+  try {
+    await _processPaymentNotification(data.id)
+    return res.sendStatus(200)
+  } catch (err) {
+    logger.error('[Webhook MP] Error al procesar notificación:', err.message)
+    return res.sendStatus(500)
   }
 }
 
@@ -233,8 +264,9 @@ async function _createOrderFromMpMetadata(mpPayment, logTag) {
  * La idempotencia se garantiza por el UNIQUE INDEX sobre `mp_payment_id`.
  */
 async function _syncFromMercadoPago(paymentId, logTag = '[Sync MP]') {
-  const paymentAPI = new Payment(mpClient)
-  const mpPayment  = await paymentAPI.get({ id: String(paymentId) })
+  // Siempre se consulta el estado REAL del pago en Mercado Pago con la
+  // credencial de la tienda (nunca se confía en los datos del webhook).
+  const mpPayment  = await withClient(({ client }) => new Payment(client).get({ id: String(paymentId) }))
   const { status, external_reference, id } = mpPayment
 
   logger.info(`${logTag} Pago ${id} | status=${status} | external_ref=${external_reference}`)

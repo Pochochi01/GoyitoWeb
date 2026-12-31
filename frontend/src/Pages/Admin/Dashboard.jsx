@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import {
   FiLayout, FiPackage, FiShoppingBag, FiLogOut,
   FiMenu, FiX, FiHome, FiChevronRight,
-  FiTrendingUp, FiShoppingCart, FiMonitor, FiUsers, FiStar, FiTag,
+  FiTrendingUp, FiShoppingCart, FiMonitor, FiUsers, FiStar, FiTag, FiSettings,
 } from 'react-icons/fi'
 import { useAuth }       from '../../context/AuthContext.jsx'
 import DarkMode          from '../../Components/NavBar/DarkMode.jsx'
@@ -14,6 +14,7 @@ import ComprasModule     from './sections/compras/ComprasModule.jsx'
 import VentasModule      from './sections/ventas/VentasModule.jsx'
 import UsuariosModule        from './sections/UsuariosModule.jsx'
 import CalificacionesModule from './sections/CalificacionesModule.jsx'
+import Configuracion        from './sections/Configuracion.jsx'
 
 /**
  * ALL_NAV_ITEMS — ítems del sidebar con control por rol.
@@ -29,10 +30,12 @@ const ALL_NAV_ITEMS = [
   { id: 'calificaciones', label: 'Calificaciones', icon: <FiStar size={18}/>, roles: ['admin', 'admin_complejo'] },
   { id: 'usuarios',  label: 'Usuarios',  icon: <FiUsers       size={18}/>, roles: ['admin'] },
   { id: 'diseno',    label: 'Diseño',    icon: <FiLayout      size={18}/>, roles: ['admin'] },
+  { id: 'configuracion', label: 'Configuración', icon: <FiSettings size={18}/>, roles: ['admin', 'admin_complejo'] },
 ]
 
 const Dashboard = () => {
-  const [activeSection, setActiveSection] = useState('ventas')
+  // ?seccion=<id> abre esa sección (lo usa la vuelta de la vinculación con Mercado Pago)
+  const [activeSection, setActiveSection] = useState(() => new URLSearchParams(window.location.search).get('seccion') || 'ventas')
   const [sidebarOpen,   setSidebarOpen]   = useState(false)
   const { user, logout } = useAuth()
   const navigate = useNavigate()
@@ -52,6 +55,11 @@ const Dashboard = () => {
 
   // Solo muestra los ítems permitidos para el rol del usuario
   const NAV_ITEMS = ALL_NAV_ITEMS.filter(item => item.roles.includes(user?.role))
+
+  // Sección pedida por URL que el rol no puede ver → volver a la inicial
+  useEffect(() => {
+    if (user?.role && !NAV_ITEMS.some(n => n.id === activeSection)) setActiveSection('ventas')
+  }, [user?.role]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const activeLabel = NAV_ITEMS.find(n => n.id === activeSection)?.label ?? 'Dashboard'
 
@@ -167,6 +175,7 @@ const Dashboard = () => {
           {activeSection === 'calificaciones' && <CalificacionesModule />}
           {activeSection === 'usuarios'  && <UsuariosModule />}
           {activeSection === 'diseno'    && <Diseno />}
+          {activeSection === 'configuracion' && <Configuracion />}
         </main>
       </div>
     </div>
