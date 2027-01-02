@@ -205,6 +205,13 @@ async function updateEstado(req, res, next) {
     if (!ESTADOS.includes(req.body.estado)) {
       return res.status(400).json({ message: 'Estado inválido' })
     }
+    // Ventas POS: la anulación devuelve stock (una sola vez) y no se puede
+    // "des-anular" sin volver a descontarlo → se usa el flujo transaccional del POS.
+    const [[cur]] = await pool.query('SELECT canal, estado FROM sales_orders WHERE id = ?', [+req.params.id])
+    if (cur?.canal === 'POS') {
+      if (req.body.estado === 'Cancelada') return require('./posController').cancelSale(req, res, next)
+      if (cur.estado === 'Cancelada') return res.status(409).json({ message: 'Una venta POS anulada no puede reactivarse: registrá una venta nueva' })
+    }
     const rows = await SalesOrder.updateEstado(+req.params.id, req.body.estado)
     if (!rows) return res.status(404).json({ message: 'Orden no encontrada' })
     res.json({ message: 'Estado actualizado' })

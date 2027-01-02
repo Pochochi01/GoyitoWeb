@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   FiSearch, FiPlus, FiMinus, FiTrash2, FiUser, FiLogOut,
@@ -22,7 +22,11 @@ const calcSubtotal  = (cart) => cart.reduce((s, i) => s + calcItemTotal(i), 0)
 const finalPriceOf  = (p) => p.discount > 0
   ? +(p.price * (1 - p.discount / 100)).toFixed(2)
   : +p.price
-const money = (n) => `$${Number(n).toLocaleString()}`
+const money = (n) => `${Number(n).toLocaleString()}`
+// Clave única por operación de cobro: si se reintenta (doble clic, red caída,
+// timeout) el servidor devuelve la MISMA venta en vez de registrar otra.
+const newOpKey = () => (globalThis.crypto?.randomUUID?.() ||
+  `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`)
 
 // Táctil: sin destello gris, sin retardo de doble-tap, sin seleccionar texto
 // al mantener presionado. El hover solo aplica con mouse (sin "hover pegado").
@@ -259,6 +263,9 @@ export default function POSPage() {
 
   // Venta
   const [selling,   setSelling]   = useState(false)
+  const sellingRef = useRef(false)              // guarda síncrona contra doble clic
+  const opKeyRef   = useRef(newOpKey())         // se renueva solo al empezar otra venta
+  const [recibido,  setRecibido]  = useState('') // efectivo entregado por el cliente
   const [receipt,   setReceipt]   = useState(null)
   const [error,     setError]     = useState('')
 
@@ -344,7 +351,7 @@ export default function POSPage() {
   }
 
   const removeFromCart = (id) => setCart(prev => prev.filter(i => i.producto_id !== id))
-  const clearCart      = () => { setCart([]); setCustomer(null); setDescuento(0); setMetodo('Efectivo') }
+  const clearCart      = () => { setCart([]); setCustomer(null); setDescuento(0); setMetodo('Efectivo'); setRecibido(''); opKeyRef.current = newOpKey() }
 
   const qtyById = useMemo(() => Object.fromEntries(cart.map(i => [i.producto_id, i.cantidad])), [cart])
   const units   = cart.reduce((s, i) => s + i.cantidad, 0)
@@ -366,25 +373,40 @@ export default function POSPage() {
   const subtotal = calcSubtotal(cart)
   const descVal  = +(subtotal * descuento / 100).toFixed(2)
   const total    = +(subtotal - descVal).toFixed(2)
+  const recibidoNum = recibido === '' ? null : Number(recibido)
+  const vuelto      = metodo === 'Efectivo' && recibidoNum != null ? +(recibidoNum - total).toFixed(2) : null
+  const cashShort   = metodo === 'Efectivo' && recibidoNum != null && recibidoNum < total
 
   // ── Cobrar ──────────────────────────────────────────────────
   const handleCobrar = async () => {
+    if (sellingRef.current) return                                  // ya hay un cobro en curso
     if (!cart.length) { setError('El carrito está vacío'); return }
+    if (cashShort) { setError('El importe recibido es menor al total'); return }
+    sellingRef.current = true
     setSelling(true)
     setError('')
     try {
       const sale = await posService.createSale({
-        items:       cart,
-        metodo_pago: metodo,
-        cliente_id:  customer?.id || null,
+        items:           cart.map(({ producto_id, nombre_producto, precio_unit, cantidad }) => ({ producto_id, nombre_producto, precio_unit, cantidad })),
+        metodo_pago:     metodo,
+        cliente_id:      customer?.id || null,
         descuento,
-        sucursal_id: branch?.id || null,
+        sucursal_id:     branch?.id || null,
+        monto_recibido:  metodo === 'Efectivo' && recibidoNum != null ? recibidoNum : null,
+        idempotency_key: opKeyRef.current,
       })
       setReceipt(sale)
       setSheetOpen(false)
+      loadProducts(query)                                           // stock actualizado en pantalla
     } catch (e) {
-      setError(e.response?.data?.message || 'Error al registrar la venta')
+      // El carrito se conserva; reintentar usa la misma clave → nunca duplica
+      const status = e.response?.status
+      setError(status >= 500 || !e.response
+        ? 'No se pudo confirmar la venta. Revisá la conexión y volvé a intentar: no se duplicará.'
+        : (e.response?.data?.message || 'No se pudo registrar la venta'))
+      if (e.response?.data?.code === 'insufficient_stock') loadProducts(query)
     } finally {
+      sellingRef.current = false
       setSelling(false)
     }
   }
@@ -489,13 +511,32 @@ export default function POSPage() {
           </div>
         </fieldset>
 
+        {metodo === 'Efectivo' && cart.length > 0 && (
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block">
+              <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">Recibido</span>
+              <input type="number" inputMode="decimal" min="0" step="0.01" value={recibido}
+                onChange={e => setRecibido(e.target.value)} onFocus={e => e.target.select()}
+                placeholder={String(total)} data-pending-ignore aria-label="Importe recibido en efectivo"
+                aria-invalid={cashShort || undefined}
+                className={`${INPUT} px-3 min-h-[44px] text-right tabular-nums ${cashShort ? '!border-red-400 !ring-red-400' : ''}`}/>
+            </label>
+            <div className="rounded-xl bg-gray-50 dark:bg-gray-800 px-3 py-1.5 flex flex-col justify-center" aria-live="polite">
+              <span className="text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400">{cashShort ? 'Falta' : 'Vuelto'}</span>
+              <span className={`text-lg font-bold tabular-nums ${cashShort ? 'text-red-600 dark:text-red-400' : 'text-green-700 dark:text-green-400'}`}>
+                {vuelto == null ? money(0) : money(Math.abs(vuelto))}
+              </span>
+            </div>
+          </div>
+        )}
+
         {error && (
           <p role="alert" className="flex items-start gap-2 text-sm text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-500/10 rounded-xl px-3 py-2">
             <FiAlertCircle size={16} className="mt-0.5 shrink-0"/>{error}
           </p>
         )}
 
-        <button type="button" onClick={handleCobrar} disabled={selling || cart.length === 0}
+        <button type="button" onClick={handleCobrar} disabled={selling || cart.length === 0 || cashShort}
           className={`${TAP} ${FOCUS} w-full min-h-[56px] rounded-2xl bg-primary text-white text-lg font-bold flex items-center justify-center gap-2
             shadow-lg shadow-primary/25 transition-[background-color,transform] [@media(hover:hover)]:hover:bg-red-600 active:scale-[0.98]
             disabled:bg-gray-300 dark:disabled:bg-gray-700 disabled:shadow-none disabled:active:scale-100 disabled:cursor-not-allowed`}>
@@ -652,8 +693,8 @@ export default function POSPage() {
       {receipt && (
         <POSReceipt
           sale={receipt}
-          onClose={() => setReceipt(null)}
-          onNewSale={() => { setReceipt(null); clearCart() }}
+          onClose={() => { setReceipt(null); clearCart() }}
+          onNewSale={() => { setReceipt(null); clearCart(); searchRef.current?.focus() }}
         />
       )}
     </div>

@@ -12,5 +12,6 @@ router.get ('/sales',     auth, posOrAdmin, ctrl.listSales)
 router.get ('/sales/:id', auth, posOrAdmin, ctrl.getSaleById)
 router.get ('/reports',   auth, posOrAdmin, ctrl.getReports)
 router.post('/sales',     auth, posOrAdmin, ctrl.createSale)
+router.post('/sales/:id/cancel', auth, posOrAdmin, ctrl.cancelSale)
 
 module.exports = router

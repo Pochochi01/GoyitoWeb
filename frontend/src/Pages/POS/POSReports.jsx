@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { Link } from 'react-router-dom'
 import { FiArrowLeft, FiRefreshCw, FiShoppingBag, FiDollarSign, FiUsers, FiTrendingUp } from 'react-icons/fi'
 import posService from '../../api/services/posService'
 import DarkMode   from '../../Components/NavBar/DarkMode.jsx'
+import POSReceipt from './POSReceipt.jsx'
 
 const fmt = (n) => Number(n || 0).toLocaleString('es-AR', { minimumFractionDigits: 2 })
 
@@ -24,6 +25,10 @@ export default function POSReports() {
   const [loading, setLoading] = useState(true)
   const [sales,   setSales]   = useState([])
   const [selected,setSelected]= useState(null)
+  const [detailErr, setDetailErr] = useState('')
+  const [cancelAsk, setCancelAsk] = useState(false)
+  const [canceling, setCanceling] = useState(false)
+  const [cancelErr, setCancelErr] = useState('')
 
   const branch = (() => {
     try { return JSON.parse(localStorage.getItem('pos_branch')) } catch { return null }
@@ -49,8 +54,22 @@ export default function POSReports() {
   const loadDetail = async (id) => {
     try {
       const detail = await posService.getSaleById(id)
+      setDetailErr('')
       setSelected(detail)
-    } catch { /* silencioso */ }
+    } catch { setDetailErr('No se pudo abrir el ticket. Reintentá.') }
+  }
+
+  const doCancel = async () => {
+    if (canceling) return
+    setCanceling(true); setCancelErr('')
+    try {
+      const updated = await posService.cancelSale(selected.id)
+      setSelected(updated); setCancelAsk(false)
+      load()                                                   // refresca KPIs y listado
+    } catch (e) {
+      if (e.response?.data?.code === 'already_cancelled') { setCancelAsk(false); loadDetail(selected.id); load() }
+      else setCancelErr(e.response?.status < 500 && e.response?.data?.message ? e.response.data.message : 'No se pudo anular la venta. Reintentá.')
+    } finally { setCanceling(false) }
   }
 
   const kpis = data?.kpis        || {}
@@ -153,6 +172,7 @@ export default function POSReports() {
         <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-700 overflow-hidden">
           <div className="px-4 py-3 border-b border-gray-100 dark:border-gray-700">
             <h3 className="font-bold text-sm text-gray-800 dark:text-white">Ventas del día ({sales.length})</h3>
+            {detailErr && <p role="alert" className="mt-1 text-xs text-red-600 dark:text-red-400">{detailErr}</p>}
           </div>
           {sales.length ? (
             <div className="overflow-x-auto">
@@ -181,8 +201,8 @@ export default function POSReports() {
                       <td className="px-4 py-2.5 font-bold text-gray-800 dark:text-white">${fmt(s.total)}</td>
                       <td className="px-4 py-2.5">
                         <button onClick={() => loadDetail(s.id)}
-                          className="text-xs text-primary hover:underline font-semibold">
-                          Ver
+                          className="min-h-[36px] px-2 text-xs text-primary hover:underline font-semibold whitespace-nowrap">
+                          Ver ticket
                         </button>
                       </td>
                     </tr>
@@ -196,38 +216,25 @@ export default function POSReports() {
         </div>
       </div>
 
-      {/* Modal detalle */}
+      {/* Ticket de la venta (solo lectura: reimprimir no crea ventas) */}
       {selected && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40">
-          <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full max-w-sm max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between p-4 border-b border-gray-100 dark:border-gray-700">
-              <h3 className="font-bold text-gray-800 dark:text-white">Venta #{selected.id}</h3>
-              <button onClick={() => setSelected(null)} className="text-gray-400 hover:text-gray-600">
-                <FiArrowLeft size={18}/>
-              </button>
-            </div>
-            <div className="p-4 flex flex-col gap-3 text-sm">
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div><p className="text-gray-400">Fecha</p><p className="font-semibold dark:text-white">{selected.fecha}</p></div>
-                <div><p className="text-gray-400">Método</p><p className="font-semibold dark:text-white">{selected.metodo_pago}</p></div>
-                <div><p className="text-gray-400">Operador</p><p className="font-semibold dark:text-white">{selected.operador_nombre||'—'}</p></div>
-                <div><p className="text-gray-400">Cliente</p><p className="font-semibold dark:text-white">{selected.cliente_nombre||'—'}</p></div>
-              </div>
-              <div className="border-t border-gray-100 dark:border-gray-700 pt-2">
-                {selected.items?.map((it,i) => (
-                  <div key={i} className="flex justify-between py-1.5 border-b border-gray-50 dark:border-gray-700 text-xs">
-                    <div>
-                      <p className="font-semibold dark:text-white">{it.titulo||it.nombre_producto}</p>
-                      <p className="text-gray-400">x{it.cantidad} · ${it.precio_unit}</p>
-                    </div>
-                    <span className="font-bold dark:text-white">${fmt(it.subtotal)}</span>
-                  </div>
-                ))}
-              </div>
-              <div className="flex justify-between font-bold text-base">
-                <span className="dark:text-white">Total</span>
-                <span className="text-primary">${fmt(selected.total)}</span>
-              </div>
+        <POSReceipt
+          sale={selected}
+          mode="reprint"
+          onClose={() => { setSelected(null); setCancelAsk(false) }}
+          onCancel={selected.estado !== 'Cancelada' ? () => setCancelAsk(true) : undefined}
+          canceling={canceling}
+        />
+      )}
+      {selected && cancelAsk && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/50">
+          <div role="alertdialog" aria-modal="true" aria-labelledby="cancel-title" className="w-full max-w-sm rounded-2xl bg-white dark:bg-gray-900 p-5 shadow-2xl">
+            <p id="cancel-title" className="font-bold text-gray-900 dark:text-white">¿Anular la venta #{selected.id}?</p>
+            <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">Se devolverá al stock lo vendido y la venta quedará como <b>Cancelada</b>. No se puede deshacer.</p>
+            {cancelErr && <p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">{cancelErr}</p>}
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <button type="button" onClick={() => setCancelAsk(false)} disabled={canceling} className="min-h-[44px] rounded-xl border border-gray-200 dark:border-gray-600 text-sm font-semibold text-gray-700 dark:text-gray-200">Volver</button>
+              <button type="button" onClick={doCancel} disabled={canceling} className="min-h-[44px] rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold disabled:opacity-60">{canceling ? 'Anulando…' : 'Sí, anular'}</button>
             </div>
           </div>
         </div>

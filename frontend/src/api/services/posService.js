@@ -41,6 +41,12 @@ const posService = {
     return data
   },
 
+  /** Anula una venta POS y devuelve el stock (una sola vez). */
+  async cancelSale(id) {
+    const { data } = await api.post(`/pos/sales/${id}/cancel`)
+    return data
+  },
+
   async getSales(params = {}) {
     const { data } = await api.get('/pos/sales', { params })
     return data
